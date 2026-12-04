@@ -43,7 +43,7 @@ jobs:
         with:
           # Must be built with the same Go release as go.mod requires, otherwise
           # its bundled type checker rejects the language version.
-          version: v2.13.2
+          version: v2.15.0
 
       - name: govulncheck
         run: |
