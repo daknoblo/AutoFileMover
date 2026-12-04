@@ -31,8 +31,24 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     -o /out/autofilemover ./cmd/autofilemover
 RUN mkdir -p /out/appdata
 
+# Refresh distroless data packages affected by DLA-4792-1 and DLA-4845-1.
+# Both are Architecture: all, so this stage can run on the native platform.
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime-deps
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tzdata ca-certificates && \
+    dpkg-query -s tzdata > /tzdata.status && \
+    dpkg-query -s ca-certificates > /ca-certificates.status
+
 # ---- Runtime stage ----
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+COPY --from=runtime-deps /usr/share/zoneinfo/ /usr/share/zoneinfo/
+COPY --from=runtime-deps /usr/share/doc/tzdata/ /usr/share/doc/tzdata/
+COPY --from=runtime-deps /tzdata.status /var/lib/dpkg/status.d/tzdata
+COPY --from=runtime-deps /var/lib/dpkg/info/tzdata.md5sums /var/lib/dpkg/status.d/tzdata.md5sums
+COPY --from=runtime-deps /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=runtime-deps /usr/share/doc/ca-certificates/ /usr/share/doc/ca-certificates/
+COPY --from=runtime-deps /ca-certificates.status /var/lib/dpkg/status.d/ca-certificates
+COPY --from=runtime-deps /var/lib/dpkg/info/ca-certificates.md5sums /var/lib/dpkg/status.d/ca-certificates.md5sums
 WORKDIR /
 COPY --from=build /out/autofilemover /autofilemover
 COPY --from=build --chown=65532:65532 /out/appdata /appdata
