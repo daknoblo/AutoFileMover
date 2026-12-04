@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Go 1.27+
+- Go 1.27.4+ (minimum patched toolchain required by `go.mod`)
 - Docker (optional, for container builds)
 - golangci-lint (optional, for linting)
 
@@ -72,6 +72,10 @@ requires *Settings → Pages → Source: GitHub Actions* to be enabled once.
 - Deletions are permanent. Use what-if mode to preview a plan before applying.
   The largest video file is never deleted automatically.
 - The container runs as a non-root distroless image with its own healthcheck.
+  Until distroless includes the fixes for DLA-4792-1 and DLA-4845-1, the Dockerfile
+  copies patched Debian 12 `tzdata`, the CA certificate bundle and their package
+  metadata from a separate build stage. The runtime still has no shell or
+  package manager; both base images are pinned by multi-platform digest.
 
 ## Tests
 
