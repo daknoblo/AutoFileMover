@@ -49,6 +49,9 @@ native preview run. CI is authoritative: it regenerates the screenshots on
 `main` and commits them if its rendering differs by a pixel. Adding a new UI
 section only means adding one entry to `shots.mjs`.
 
+`tools/screenshots/.npmrc` pins the public npm registry. Keep the lockfile's
+download URLs public so Dependabot and CI do not need private-feed credentials.
+
 `make site` renders `README.md` and `docs/*.md` into the static site in `site/`
 (`tools/site` is a separate Go module so the service keeps its dependency set).
 The `Docs & demo` workflow regenerates the screenshots on every push to `main`,
