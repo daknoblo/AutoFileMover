@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Go 1.27+
+- Go 1.27.4+ (minimum patched toolchain required by `go.mod`)
 - Docker (optional, for container builds)
 - golangci-lint (optional, for linting)
 
