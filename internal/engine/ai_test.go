@@ -36,6 +36,25 @@ func TestAIClientUsesTheStoredEndpointWithoutFoundry(t *testing.T) {
 	}
 }
 
+func TestManualModeSkipsTheTemperatureForKnownReasoningModels(t *testing.T) {
+	eng, _ := aiTestEngine(t, foundry.Identity{})
+	cases := map[string]bool{
+		"gpt-6.3-astra":          true,
+		"gpt-5.6-sol-2026-05-01": true,
+		"gpt-4o-mini":            false,
+		"custom-deployment-name": false,
+	}
+	for model, want := range cases {
+		cfg, err := eng.aiConfig(t.Context(), store.AppSettings{AIBaseURL: "https://api.openai.com/v1", AIModel: model, AIAPIKey: "k"})
+		if err != nil {
+			t.Fatalf("aiConfig(%s): %v", model, err)
+		}
+		if cfg.Reasoning != want {
+			t.Errorf("%s reasoning = %v, want %v", model, cfg.Reasoning, want)
+		}
+	}
+}
+
 func TestAIClientReportsAnUnavailableFoundryDiscovery(t *testing.T) {
 	eng, st := aiTestEngine(t, foundry.Identity{ResourceID: "nonsense", TenantID: "x",
 		ClientID: "y", ClientSecret: "z"})

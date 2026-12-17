@@ -16,6 +16,11 @@ func TestSupportsChatFiltersUnusableDeployments(t *testing.T) {
 	}{
 		{"openai chat model", Deployment{Name: "gpt", ModelName: "gpt-4o", ModelFormat: "OpenAI"}, true},
 		{"dated model name", Deployment{ModelName: "gpt-4o-2024-08-06", ModelFormat: "OpenAI"}, true},
+		{"gpt-5.5", Deployment{ModelName: "gpt-5.5", ModelFormat: "OpenAI"}, true},
+		{"gpt-5.6 sol", Deployment{ModelName: "gpt-5.6-sol", ModelFormat: "OpenAI"}, true},
+		{"gpt-6.3 astra dated", Deployment{ModelName: "gpt-6.3-astra", ModelVersion: "2026-12-11", ModelFormat: "OpenAI"}, true},
+		{"gpt-6.2 astra with date in name", Deployment{ModelName: "gpt-6.2-astra-2026-10-01", ModelFormat: "OpenAI"}, true},
+		{"gpt-chat-latest", Deployment{ModelName: "gpt-chat-latest", ModelFormat: "OpenAI"}, true},
 		{"model router", Deployment{ModelName: "model-router", ModelFormat: "OpenAI"}, true},
 		{"known publisher pair", Deployment{ModelName: "mistral-large", ModelFormat: "Mistral AI"}, true},
 		{"embedding model", Deployment{ModelName: "text-embedding-3-large", ModelFormat: "OpenAI"}, false},
@@ -54,17 +59,42 @@ func TestSupportsChatRequiresSucceededState(t *testing.T) {
 
 func TestReasoningSafeKeepsDefaultsForUnknownModels(t *testing.T) {
 	cases := map[string]bool{
-		"gpt-4o":            false,
-		"gpt-4o-2024-08-06": false,
-		"gpt-5":             true,
-		"o3-mini":           true,
-		"model-router":      true,
-		"mistral-large":     true,
-		"brand-new-llm":     true,
+		"gpt-4o":                   false,
+		"gpt-4o-2024-08-06":        false,
+		"gpt-5":                    true,
+		"gpt-5.5":                  true,
+		"gpt-5.6-terra":            true,
+		"gpt-6-astra":              true,
+		"gpt-6.2-astra":            true,
+		"gpt-6.3-astra":            true,
+		"gpt-6.3-astra-2026-12-11": true,
+		"gpt-chat-latest":          false,
+		"o3-mini":                  true,
+		"model-router":             true,
+		"mistral-large":            true,
+		"brand-new-llm":            true,
 	}
 	for model, want := range cases {
 		if got := (Deployment{ModelName: model}).reasoningSafe(); got != want {
 			t.Errorf("%s reasoningSafe() = %v, want %v", model, got, want)
+		}
+	}
+}
+
+func TestKnownReasoningOnlyMatchesReasoningProfiles(t *testing.T) {
+	cases := map[string]bool{
+		"gpt-6.3-astra":            true,
+		"GPT-6.3-Astra-2026-12-11": true,
+		"gpt-5.6-luna":             true,
+		"o3-mini":                  true,
+		"gpt-4o":                   false,
+		"gpt-chat-latest":          false,
+		"brand-new-llm":            false,
+		"mistral-large":            false,
+	}
+	for model, want := range cases {
+		if got := KnownReasoning(model); got != want {
+			t.Errorf("KnownReasoning(%q) = %v, want %v", model, got, want)
 		}
 	}
 }

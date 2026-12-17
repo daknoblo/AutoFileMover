@@ -110,8 +110,10 @@ func TestReasoningDeploymentSkipsTheTemperatureRoundTrip(t *testing.T) {
 	if len(bodies) != 1 {
 		t.Fatalf("want a single request, got %d", len(bodies))
 	}
-	if _, ok := bodies[0]["temperature"]; ok {
-		t.Error("a known reasoning deployment must not send a temperature at all")
+	for _, key := range []string{"temperature", "max_tokens"} {
+		if _, ok := bodies[0][key]; ok {
+			t.Errorf("a known reasoning deployment must not send %s", key)
+		}
 	}
 }
 

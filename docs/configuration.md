@@ -66,8 +66,9 @@ The request shape follows the base URL:
 
 Hosts under `*.azure.com` authenticate with the `api-key` header, everything
 else with `Authorization: ****** that only accept their default
-temperature (GPT-5 family, o-series) are detected automatically: the parameter
-is dropped after the first rejection and skipped for that model afterwards.
+temperature (GPT-5.x, GPT-6.x Astra, o-series) are recognised by model name, so
+no temperature is sent from the first call. For any other name the parameter is
+dropped after the first rejection and skipped for that model afterwards.
 
 Both modes offer a **Test connection** button that verifies the stored
 configuration against the live endpoint. Because the endpoint is

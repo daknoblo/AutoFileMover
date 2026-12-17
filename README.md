@@ -246,7 +246,7 @@ account (to list deployments) and **Cognitive Services OpenAI User** (to run
 inference). Only deployments that Azure reports as provisioned and
 chat-capable appear; embedding, image, audio, batch and responses-only
 deployments are filtered out. Models that accept no custom temperature, such as
-the GPT-5 and o-series families, are recognised from the deployment metadata, so
+the GPT-5.x, GPT-6.x Astra and o-series families, are recognised from the deployment metadata, so
 no request is wasted discovering the rejection.
 
 The discovered list is a convenience, not an authority: it is cached for a few
@@ -279,9 +279,10 @@ The base URL decides which request shape is used:
   used unchanged.
 
 Requests to `*.azure.com` are authenticated with the `api-key` header, all
-others with a bearer token. Reasoning models such as the GPT-5 family only
-accept their default temperature; AutoFileMover detects the rejection once and
-omits the parameter for that model from then on.
+others with a bearer token. Reasoning models such as the GPT-5.x and GPT-6.x
+Astra families only accept their default temperature; known model names are sent
+without it from the start, and for any other name AutoFileMover detects the
+rejection once and omits the parameter for that model from then on.
 
 The API key is stored in the database and only shown as "set" in the UI, never
 returned. The endpoint is user-configurable, so redirects are refused — the
