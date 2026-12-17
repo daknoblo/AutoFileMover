@@ -235,15 +235,41 @@ endpoint and reports the reason when it fails.
 
 ### Foundry mode (discovered from Azure)
 
-Set the four identity variables below and AutoFileMover resolves the account's
-OpenAI v1 endpoint itself and offers every chat-capable deployment in a
-dropdown; **Reload deployments** refreshes that list. There is no endpoint,
-API version or API key to enter, because requests are signed with a short-lived
-Entra token instead of a stored key.
+Set the four identity variables below and AutoFileMover resolves the OpenAI v1
+endpoints itself and offers every chat-capable deployment in a dropdown;
+**Reload deployments** refreshes that list. There is no endpoint, API version
+or API key to enter, because requests are signed with a short-lived Entra token
+instead of a stored key.
 
-The service principal needs the **Reader** role on the Cognitive Services
-account (to list deployments) and **Cognitive Services OpenAI User** (to run
-inference). Only deployments that Azure reports as provisioned and
+`AZURE_RESOURCE_ID` is the **anchor**. Besides that account, AutoFileMover lists
+the other **OpenAI and AI Services** accounts of the same resource group (ARM
+"Accounts – List By Resource Group") and reads the deployments of each one, so
+a model deployed later in another account or region needs no reconfiguration.
+Accounts of other kinds (for example Document Intelligence) are ignored. Each
+account has its own endpoint, and **a request always goes to the endpoint of the
+account that holds the selected deployment**, never to the anchor by default.
+A deployment name is only unique together with its account, so the selection
+stores both and the dropdown shows the account, e.g.
+`gpt-6.3-astra · ddf6-foundry-pl`. A selection saved before accounts were tracked
+is attributed to the anchor account, or to the only account that has a
+deployment of that name.
+
+Required roles for the service principal:
+
+| Role                               | Scope                          | Purpose                                    |
+| ---------------------------------- | ------------------------------ | ------------------------------------------ |
+| **Reader**                         | the **resource group**         | list the accounts and their deployments    |
+| **Cognitive Services OpenAI User** | **each account** that is used  | run inference                              |
+
+Without Reader on the resource group the anchor account (and anything
+discovered earlier) stays usable and the settings page shows a warning. If a
+single account cannot be read, the other accounts are unaffected and that
+account keeps its last known deployments. Discovery uses at most four parallel
+requests, time limits and retries for throttling and server errors, and follows
+pagination links only within the same ARM path, so the token never leaves the
+ARM host.
+
+Only deployments that Azure reports as provisioned and
 chat-capable appear; embedding, image, audio, batch and responses-only
 deployments are filtered out. Models that accept no custom temperature, such as
 the GPT-5.x, GPT-6.x Astra and o-series families, are recognised from the deployment metadata, so
@@ -313,7 +339,9 @@ which takes precedence over the conventional Azure spelling.
 | `AZURE_CLIENT_ID`      | Application/client ID of the service principal (UUID)                                                                         |
 | `AZURE_CLIENT_SECRET`  | **Secret.** Client secret, supplied through the environment only — it is never written to the database or returned by the API |
 
-Use the **account** resource ID, not a Foundry project URL. An incomplete
+Use the **account** resource ID, not a Foundry project URL; it only anchors the
+discovery, the other accounts of its resource group are found automatically
+(no further variable is needed). An incomplete
 identity still enables Foundry mode and reports what is missing in the settings
 page, rather than silently falling back to the manual fields.
 
@@ -358,8 +386,9 @@ The full documentation is published at
 - The API key is stored in the database and never returned to the UI. The Azure
   client secret is read from the environment only and is never persisted.
 - The AI endpoint is user-configurable, so its credential never follows a
-  redirect, and Azure discovery only trusts an endpoint that belongs to the
-  configured account.
+  redirect, and Azure discovery only trusts an endpoint that belongs to an
+  account of the configured resource group; the Entra token is only ever signed
+  for the endpoints verified by the last discovery.
 - Paths are validated against `AFM_MEDIA_ROOT`; file actions only apply to
   already scanned files. Deletion is permanent (use what-if first).
 - The container runs as a non-root distroless image with its own healthcheck.

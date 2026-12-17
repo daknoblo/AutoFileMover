@@ -173,6 +173,8 @@ textarea {
 .form-actions { flex-direction: row !important; align-items: center; flex-wrap: wrap; gap: 12px !important; }
 .form-error { color: var(--red); font-size: 13px; margin: 0; }
 .form-error[hidden] { display: none; }
+.form-warning { color: var(--yellow); font-size: 13px; margin: 0; padding-left: 18px; }
+.form-warning[hidden] { display: none; }
 .test-result { font-size: 13px; color: var(--muted); }
 .test-result.ok { color: var(--green); }
 .test-result.bad { color: var(--red); }

@@ -99,16 +99,6 @@ func TestKnownReasoningOnlyMatchesReasoningProfiles(t *testing.T) {
 	}
 }
 
-func TestSnapshotFind(t *testing.T) {
-	s := Snapshot{Deployments: []Deployment{{Name: "chat"}, {Name: "mini"}}}
-	if d, ok := s.Find("mini"); !ok || d.Name != "mini" {
-		t.Fatalf("Find(mini) = %+v, %v", d, ok)
-	}
-	if _, ok := s.Find("absent"); ok {
-		t.Fatal("Find must not invent a deployment")
-	}
-}
-
 func TestIdentityConfigured(t *testing.T) {
 	if (Identity{}).Configured() {
 		t.Fatal("an empty identity must not enable Foundry mode")

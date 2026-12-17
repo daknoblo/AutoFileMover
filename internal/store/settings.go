@@ -8,9 +8,12 @@ import (
 
 // Setting keys.
 const (
-	KeyAIBaseURL    = "ai_base_url"
-	KeyAIAPIKey     = "ai_api_key"
-	KeyAIModel      = "ai_model"
+	KeyAIBaseURL = "ai_base_url"
+	KeyAIAPIKey  = "ai_api_key"
+	KeyAIModel   = "ai_model"
+	// KeyAIAccount names the Foundry account of the selected deployment. It is
+	// empty for a selection stored before accounts were tracked.
+	KeyAIAccount    = "ai_account"
 	KeyAIAPIVersion = "ai_api_version"
 	KeyThreshold    = "threshold"
 	KeyAutoMove     = "auto_move"
@@ -34,9 +37,11 @@ const DefaultAIContext = "These are downloaded media releases (movies, TV series
 
 // AppSettings is the typed view of the user-configurable settings.
 type AppSettings struct {
-	AIBaseURL    string  `json:"ai_base_url"`
-	AIAPIKey     string  `json:"ai_api_key"`
-	AIModel      string  `json:"ai_model"`
+	AIBaseURL string `json:"ai_base_url"`
+	AIAPIKey  string `json:"ai_api_key"`
+	AIModel   string `json:"ai_model"`
+	// AIAccount is the Foundry account that holds the AIModel deployment.
+	AIAccount    string  `json:"ai_account"`
 	AIAPIVersion string  `json:"ai_api_version"`
 	Threshold    float64 `json:"threshold"`
 	AutoMove     bool    `json:"auto_move"`
@@ -82,6 +87,7 @@ func (s *Store) LoadAppSettings(ctx context.Context) (AppSettings, error) {
 		AIBaseURL:      all[KeyAIBaseURL],
 		AIAPIKey:       all[KeyAIAPIKey],
 		AIModel:        all[KeyAIModel],
+		AIAccount:      all[KeyAIAccount],
 		AIAPIVersion:   all[KeyAIAPIVersion],
 		Threshold:      threshold,
 		AutoMove:       autoMove,
@@ -114,6 +120,7 @@ func (s *Store) SaveAppSettings(ctx context.Context, a AppSettings) error {
 	pairs := map[string]string{
 		KeyAIBaseURL:    a.AIBaseURL,
 		KeyAIModel:      a.AIModel,
+		KeyAIAccount:    a.AIAccount,
 		KeyAIAPIVersion: a.AIAPIVersion,
 		KeyThreshold:    strconv.FormatFloat(a.Threshold, 'f', -1, 64),
 		KeyAutoMove:     strconv.FormatBool(a.AutoMove),

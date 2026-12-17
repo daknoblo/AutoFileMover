@@ -103,9 +103,10 @@ func TestSelectEndpointRejectsAmbiguousCandidates(t *testing.T) {
 
 func TestPaginationURLRejectsForeignLinks(t *testing.T) {
 	c := &Client{resourceID: testResourceID, arm: armOrigin}
-	current := c.resourceURL(c.resourceID + "/deployments")
+	path := c.resourceID + "/deployments"
+	current := c.resourceURL(path)
 
-	next, err := c.paginationURL(current, current+"&$skipToken=abc")
+	next, err := c.paginationURL(current, current+"&$skipToken=abc", path)
 	if err != nil || !strings.Contains(next, "skipToken=abc") ||
 		!strings.HasPrefix(next, armOrigin+testResourceID+"/deployments?") {
 		t.Fatalf("valid page link rejected: %q, %v", next, err)
@@ -121,7 +122,7 @@ func TestPaginationURLRejectsForeignLinks(t *testing.T) {
 		armOrigin + testResourceID + "/deployments?api-version=" + apiVersion + "#fragment",
 	}
 	for _, raw := range rejected {
-		if got, err := c.paginationURL(current, raw); err == nil {
+		if got, err := c.paginationURL(current, raw, path); err == nil {
 			t.Errorf("accepted foreign page link %q as %q", raw, got)
 		}
 	}

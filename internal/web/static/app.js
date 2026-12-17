@@ -591,6 +591,23 @@ let foundryEnabled = false;
 let foundryDeployments = [];
 let foundryStatus = null;
 let selectedDeployment = "";
+let selectedAccount = "";
+
+// A deployment name is unique only within its account, so the list value
+// carries both. Neither part contains a slash.
+const depKey = (account, name) => `${account}/${name}`;
+
+// resolveSelection finds the account of a selection stored without one: the
+// anchor account first, then the only account that has a deployment of that name.
+function resolveSelection(account, name) {
+	if (account || !name) return account;
+	const matches = foundryDeployments.filter((d) => d.name === name);
+	const anchor = (foundryStatus?.accounts || []).find((a) => a.anchor);
+	const onAnchor = matches.find((d) => anchor && d.account === anchor.name);
+	if (onAnchor) return onAnchor.account;
+	if (matches.length === 1) return matches[0].account;
+	return anchor ? anchor.name : "";
+}
 
 async function loadSettings() {
 	const s = await api("GET", "/settings");
@@ -605,6 +622,7 @@ async function loadSettings() {
 	document.getElementById("keyHint").textContent = s.has_api_key ? t("key_saved") : t("key_unset");
 	applyDryRun(!!s.dry_run);
 	selectedDeployment = s.ai_model || "";
+	selectedAccount = s.ai_account || "";
 	// Azure discovery can take seconds, so the rest of the page must not wait
 	// for it. The deployment list fills in as soon as the answer arrives.
 	loadFoundry(false).catch((e) => toast(e.message, true));
@@ -626,30 +644,45 @@ async function loadFoundry(force) {
 
 function renderDeployments(status) {
 	foundryStatus = status;
+	selectedAccount = resolveSelection(selectedAccount, selectedDeployment);
 	const select = document.getElementById("aiDeployment");
 	select.replaceChildren(el("option", { value: "", text: t("ai_deployment_none") }));
 	foundryDeployments.forEach((d) => {
-		const model = d.model_name ? ` · ${d.model_name}` : "";
+		const model = d.model_name && d.model_name !== d.name ? ` · ${d.model_name}` : "";
 		const reasoning = d.reasoning ? ` · ${t("ai_reasoning")}` : "";
-		select.appendChild(el("option", { value: d.name, text: d.name + model + reasoning }));
+		select.appendChild(el("option", {
+			value: depKey(d.account, d.name), text: `${d.name} · ${d.account}${model}${reasoning}`,
+		}));
 	});
 	// A stored deployment that Azure no longer offers must stay visible, so the
 	// field never silently changes what the next scan will use.
-	if (selectedDeployment && !foundryDeployments.some((d) => d.name === selectedDeployment)) {
+	const selectedKey = depKey(selectedAccount, selectedDeployment);
+	if (selectedDeployment && !foundryDeployments.some((d) => depKey(d.account, d.name) === selectedKey)) {
+		const where = selectedAccount ? ` · ${selectedAccount}` : "";
 		select.appendChild(el("option", {
-			value: selectedDeployment,
-			text: `${selectedDeployment} · ${t("ai_deployment_missing")}`,
+			value: selectedKey,
+			text: `${selectedDeployment}${where} · ${t("ai_deployment_missing")}`,
 		}));
 	}
-	select.value = selectedDeployment;
+	select.value = selectedDeployment ? selectedKey : "";
 
 	const meta = document.getElementById("foundryMeta");
+	const accounts = status.accounts || [];
 	meta.textContent = status.endpoint
-		? `${status.endpoint} · ${t("ai_deployment_count").replace("{n}", foundryDeployments.length)}`
+		? `${status.endpoint} · ${t("ai_deployment_count")
+			.replace("{n}", foundryDeployments.length).replace("{a}", accounts.length)}`
 		: (status.resource_id || "");
 	const error = document.getElementById("foundryError");
 	error.hidden = !status.error;
 	error.textContent = status.error || "";
+
+	const warnings = document.getElementById("foundryWarnings");
+	warnings.replaceChildren(...(status.warnings || []).map((w) => {
+		const text = t("ai_warn_" + w.code);
+		const known = text !== "ai_warn_" + w.code;
+		return el("li", { text: known ? text.replace("{account}", w.account || "") : w.message });
+	}));
+	warnings.hidden = !warnings.children.length;
 }
 
 document.getElementById("refreshFoundryBtn").addEventListener("click", async (event) => {
@@ -710,11 +743,20 @@ document.getElementById("threshold").addEventListener("input", (e) => {
 });
 
 async function saveSettings(silent) {
+	// In Foundry mode the list value is "<account>/<deployment>".
+	let model = "", account = "";
+	if (foundryEnabled) {
+		const value = document.getElementById("aiDeployment").value;
+		const slash = value.indexOf("/");
+		account = value.slice(0, slash);
+		model = value.slice(slash + 1);
+	} else {
+		model = document.getElementById("aiModel").value.trim();
+	}
 	const body = {
 		ai_base_url: document.getElementById("aiBaseUrl").value.trim(),
-		ai_model: foundryEnabled
-			? document.getElementById("aiDeployment").value
-			: document.getElementById("aiModel").value.trim(),
+		ai_model: model,
+		ai_account: account,
 		ai_api_version: document.getElementById("aiApiVersion").value.trim(),
 		threshold: parseInt(document.getElementById("threshold").value, 10) / 100,
 		auto_move: document.getElementById("autoMove").checked,
@@ -726,6 +768,7 @@ async function saveSettings(silent) {
 	try {
 		await api("PUT", "/settings", body);
 		selectedDeployment = body.ai_model;
+		selectedAccount = body.ai_account;
 		if (key) {
 			document.getElementById("aiApiKey").value = "";
 			document.getElementById("keyHint").textContent = t("key_saved");

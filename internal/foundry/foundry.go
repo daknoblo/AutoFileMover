@@ -1,11 +1,13 @@
 // Package foundry discovers synchronous, OpenAI-compatible chat deployments in
 // Azure AI Foundry (Cognitive Services) using an explicit Entra client-secret
-// identity. It resolves the account's inference endpoint and lists the
-// deployments that can serve chat completions; it never sends inference
-// requests itself.
+// identity. The configured account is the anchor: the OpenAI and AI Services
+// accounts of its resource group are discovered as well, each with its own
+// inference endpoint, so a deployment in a neighbouring account or region needs
+// no further configuration. The package never sends inference requests itself.
 package foundry
 
 import (
+	"fmt"
 	"strings"
 	"time"
 )
@@ -26,17 +28,64 @@ func (i Identity) Configured() bool {
 		strings.TrimSpace(i.ClientID) != "" || strings.TrimSpace(i.ClientSecret) != ""
 }
 
-// Snapshot is one successful discovery result.
+// Account is one Cognitive Services account whose deployments were read. Every
+// account has its own inference endpoint, which can live in another region.
+type Account struct {
+	ResourceID string `json:"resource_id"`
+	Name       string `json:"name"`
+	Location   string `json:"location,omitempty"`
+	Endpoint   string `json:"endpoint"`
+	// Anchor marks the account named by the configured resource ID.
+	Anchor      bool         `json:"anchor"`
+	Deployments []Deployment `json:"-"`
+}
+
+// Warning is a non-fatal discovery problem. The code lets the UI show it in the
+// user's language; the message is the English fallback.
+type Warning struct {
+	Code    string `json:"code"`
+	Account string `json:"account,omitempty"`
+	Message string `json:"message"`
+}
+
+// Warning codes.
+const (
+	// WarnGroupDenied: the resource group could not be listed, usually because
+	// the identity lacks Reader on it.
+	WarnGroupDenied = "group_denied"
+	// WarnGroupFailed: listing the resource group failed for another reason.
+	WarnGroupFailed = "group_failed"
+	// WarnAccountFailed: one account could not be read.
+	WarnAccountFailed = "account_failed"
+	// WarnAccountStale: an account's last known deployments are shown because
+	// reading it failed.
+	WarnAccountStale = "account_stale"
+	// WarnTimeout: discovery stopped at its time limit.
+	WarnTimeout = "timeout"
+)
+
+// Snapshot is one successful discovery result. The anchor account named by the
+// resource ID is always present; the other OpenAI and AI Services accounts of
+// its resource group follow when the identity may list the group.
 type Snapshot struct {
-	ResourceID  string       `json:"resource_id"`
-	Endpoint    string       `json:"endpoint"`
+	// ResourceID and Endpoint describe the anchor account.
+	ResourceID string    `json:"resource_id"`
+	Endpoint   string    `json:"endpoint"`
+	Accounts   []Account `json:"accounts"`
+	// Deployments lists the chat deployments of every account, each tagged with
+	// its account.
 	Deployments []Deployment `json:"deployments"`
+	Warnings    []Warning    `json:"warnings,omitempty"`
 	RefreshedAt time.Time    `json:"refreshed_at"`
 }
 
-// Deployment is a single model deployment of the account.
+// Deployment is a single model deployment of an account. Its name is unique
+// only together with its account.
 type Deployment struct {
-	Name              string            `json:"name"`
+	Name     string `json:"name"`
+	Account  string `json:"account"`
+	Location string `json:"location,omitempty"`
+	// ModelName is the underlying model, which may differ from the deployment name.
 	ModelName         string            `json:"model_name"`
 	ModelFormat       string            `json:"model_format"`
 	ModelVersion      string            `json:"model_version"`
@@ -48,14 +97,69 @@ type Deployment struct {
 	Reasoning bool `json:"reasoning"`
 }
 
-// Find returns the deployment with the given name.
-func (s Snapshot) Find(name string) (Deployment, bool) {
-	for _, d := range s.Deployments {
+// account returns the account with the given name, ignoring case.
+func (s Snapshot) account(name string) (Account, bool) {
+	for _, a := range s.Accounts {
+		if strings.EqualFold(a.Name, name) {
+			return a, true
+		}
+	}
+	return Account{}, false
+}
+
+func (a Account) find(name string) (Deployment, bool) {
+	for _, d := range a.Deployments {
 		if d.Name == name {
 			return d, true
 		}
 	}
 	return Deployment{}, false
+}
+
+// Resolve maps a stored selection to the account that serves it and reports
+// whether the catalog lists the deployment. A selection without an account
+// (stored before accounts were tracked) belongs to the anchor account, or else
+// to the only account that has a deployment of that name. A deployment that no
+// account lists falls back to the anchor so a stale catalog never blocks a
+// valid choice; only an account the group does not contain is an error.
+func (s Snapshot) Resolve(account, name string) (Account, Deployment, bool, error) {
+	account, name = strings.TrimSpace(account), strings.TrimSpace(name)
+	if account != "" {
+		a, ok := s.account(account)
+		if !ok {
+			return Account{}, Deployment{}, false, fmt.Errorf(
+				"the Azure account %q of the selected deployment was not found; reload the deployments in the settings", account)
+		}
+		d, listed := a.find(name)
+		return a, d, listed, nil
+	}
+	var anchor Account
+	var others []Account
+	for _, a := range s.Accounts {
+		if a.Anchor {
+			anchor = a
+		} else {
+			others = append(others, a)
+		}
+	}
+	if d, ok := anchor.find(name); ok {
+		return anchor, d, true, nil
+	}
+	var found []Account
+	var deployment Deployment
+	for _, a := range others {
+		if d, ok := a.find(name); ok {
+			found, deployment = append(found, a), d
+		}
+	}
+	switch len(found) {
+	case 1:
+		return found[0], deployment, true, nil
+	case 0:
+		return anchor, Deployment{}, false, nil
+	}
+	return Account{}, Deployment{}, false, fmt.Errorf(
+		"several Azure accounts have a deployment named %q; select it again in the settings", name)
 }
 
 // OpenAI profiles are deliberately finite. The boolean marks a reasoning model

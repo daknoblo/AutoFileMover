@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,14 @@ const (
 	maxCatalogBytes  = 16 << 20
 	maxPages         = 100
 	maxDeployments   = 10000
+	// accountTimeout bounds reading one account, so a slow neighbour cannot
+	// consume the whole discovery window.
+	accountTimeout = 25 * time.Second
+	maxAccounts    = 256
+	// maxParallelAccounts limits concurrent ARM reads across accounts.
+	maxParallelAccounts = 4
+	maxAttempts         = 3
+	maxRetryDelay       = 10 * time.Second
 	// tokenSkew renews a token before it expires so a long discovery run does
 	// not fail on a token that lapses mid-flight.
 	tokenSkew = 2 * time.Minute
@@ -41,9 +50,13 @@ type Client struct {
 	timeout    time.Duration
 	// arm and login are the pinned service origins. Tests replace them.
 	arm, login string
+	// retryBase is the first retry delay for transient ARM failures.
+	retryBase time.Duration
 
-	mu         sync.RWMutex
-	endpoint   string
+	mu sync.RWMutex
+	// endpoints holds the inference endpoints verified by the last discovery,
+	// one per account. The map is replaced, never modified.
+	endpoints  map[string]bool
 	generation uint64
 	tokens     map[string]cachedToken
 }
@@ -70,6 +83,7 @@ func New(identity Identity) (*Client, error) {
 		timeout:    discoveryTimeout,
 		arm:        armOrigin,
 		login:      loginOrigin,
+		retryBase:  200 * time.Millisecond,
 		tokens:     map[string]cachedToken{},
 	}, nil
 }
@@ -100,65 +114,70 @@ func newHTTPClient() *http.Client {
 // they were addressed to.
 func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-// Refresh invalidates earlier discovery immediately, even if it then fails. A
-// concurrent newer refresh supersedes this call rather than restoring stale
-// trust in an endpoint.
+// Refresh discovers only the anchor account named by the resource ID.
 func (c *Client) Refresh(ctx context.Context) (Snapshot, error) {
-	if c == nil || c.httpClient == nil {
-		return Snapshot{}, errors.New("the Azure client is not initialised")
-	}
-	c.mu.Lock()
-	c.generation++
-	generation := c.generation
-	c.endpoint = ""
-	c.mu.Unlock()
-	if ctx == nil {
-		return Snapshot{}, errors.New("Azure discovery requires a context")
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
+	return c.refresh(ctx, Snapshot{}, false)
+}
 
+// RefreshGroup discovers the anchor account and every other OpenAI or AI
+// Services account of its resource group. It fails only when no usable data
+// remains: a failing account falls back to its previous result, and an
+// unreadable group leaves the anchor and the previous accounts in place.
+func (c *Client) RefreshGroup(ctx context.Context, previous Snapshot) (Snapshot, error) {
+	return c.refresh(ctx, previous, true)
+}
+
+// discoverAccount reads one account's endpoint and chat deployments from ARM.
+func (c *Client) discoverAccount(ctx context.Context, id string) (Account, error) {
 	budget := int64(maxCatalogBytes)
 	var account struct {
 		ID         string            `json:"id"`
+		Location   string            `json:"location"`
 		Properties accountProperties `json:"properties"`
 	}
-	if err := c.getJSON(ctx, c.resourceURL(c.resourceID), &account, &budget); err != nil {
-		return Snapshot{}, err
+	if err := c.getJSON(ctx, c.resourceURL(id), &account, &budget); err != nil {
+		return Account{}, err
 	}
-	if !strings.EqualFold(account.ID, c.resourceID) {
-		return Snapshot{}, errors.New("the Azure response does not belong to the configured resource ID")
+	if !strings.EqualFold(account.ID, id) {
+		return Account{}, errors.New("the Azure response does not belong to the requested resource ID")
 	}
-	parts := strings.Split(c.resourceID, "/")
-	endpoint, err := selectEndpoint(account.Properties, parts[len(parts)-1])
+	parts := strings.Split(id, "/")
+	name := parts[len(parts)-1]
+	endpoint, err := selectEndpoint(account.Properties, name)
 	if err != nil {
-		return Snapshot{}, err
+		return Account{}, err
 	}
-
-	deployments, err := c.listDeployments(ctx, &budget)
+	location := cleanLocation(account.Location)
+	deployments, err := c.listDeployments(ctx, id, name, location, &budget)
 	if err != nil {
-		return Snapshot{}, err
+		return Account{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return Snapshot{}, safeError(ctx, err, "Azure discovery")
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.generation != generation {
-		return Snapshot{}, errors.New("the Azure discovery was superseded by a newer refresh")
-	}
-	c.endpoint = endpoint
-	return Snapshot{ResourceID: c.resourceID, Endpoint: endpoint,
-		Deployments: deployments, RefreshedAt: time.Now().UTC()}, nil
+	return Account{ResourceID: id, Name: name, Location: location, Endpoint: endpoint,
+		Anchor: strings.EqualFold(id, c.resourceID), Deployments: deployments}, nil
 }
 
-// listDeployments walks every deployment page and keeps the chat-capable ones.
-func (c *Client) listDeployments(ctx context.Context, budget *int64) ([]Deployment, error) {
+// cleanLocation keeps a region label printable and short.
+func cleanLocation(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 64 {
+		return ""
+	}
+	for _, ch := range s {
+		if ch < ' ' || ch == 0x7f {
+			return ""
+		}
+	}
+	return s
+}
+
+// listDeployments walks every deployment page of the account and keeps the
+// chat-capable ones.
+func (c *Client) listDeployments(ctx context.Context, resourceID, account, location string, budget *int64) ([]Deployment, error) {
 	deployments := make([]Deployment, 0)
 	seenPages, seenNames := make(map[string]bool), make(map[string]bool)
 	total := 0
-	next := c.resourceURL(c.resourceID + "/deployments")
+	path := resourceID + "/deployments"
+	next := c.resourceURL(path)
 	for page := 0; next != ""; page++ {
 		if page >= maxPages || seenPages[next] {
 			return nil, errors.New("the Azure deployment list is too long or repeats pages")
@@ -181,12 +200,12 @@ func (c *Client) listDeployments(ctx context.Context, budget *int64) ([]Deployme
 		for _, raw := range *response.Value {
 			nameKey := strings.ToLower(raw.Name)
 			if !validSegment(raw.Name) || seenNames[nameKey] ||
-				!strings.EqualFold(raw.ID, c.resourceID+"/deployments/"+raw.Name) {
+				!strings.EqualFold(raw.ID, path+"/"+raw.Name) {
 				return nil, errors.New("an Azure deployment has an invalid, foreign or duplicate ID")
 			}
 			seenNames[nameKey] = true
 			d := Deployment{
-				Name: raw.Name, ModelName: raw.Properties.Model.Name, ModelFormat: raw.Properties.Model.Format,
+				Name: raw.Name, Account: account, Location: location, ModelName: raw.Properties.Model.Name, ModelFormat: raw.Properties.Model.Format,
 				ModelVersion: raw.Properties.Model.Version, ProvisioningState: raw.Properties.ProvisioningState,
 				SKU: raw.SKU.Name, Capabilities: raw.Properties.Capabilities,
 			}
@@ -198,7 +217,7 @@ func (c *Client) listDeployments(ctx context.Context, budget *int64) ([]Deployme
 		if response.NextLink == "" {
 			break
 		}
-		resolved, err := c.paginationURL(next, response.NextLink)
+		resolved, err := c.paginationURL(next, response.NextLink, path)
 		if err != nil {
 			return nil, err
 		}
@@ -225,10 +244,10 @@ type armDeployment struct {
 	} `json:"properties"`
 }
 
-// Authorize signs a chat request for the last verified endpoint. It only ever
-// signs a POST to exactly that endpoint, so a mutated destination cannot
-// receive the token. Callers must refuse redirects on their own transport;
-// this hook does not own it.
+// Authorize signs a chat request for one of the endpoints verified by the last
+// discovery, one per account. It only ever signs a POST to exactly such an
+// endpoint, so a mutated destination cannot receive the token. Callers must
+// refuse redirects on their own transport; this hook does not own it.
 func (c *Client) Authorize(req *http.Request) error {
 	if req == nil {
 		return errors.New("Azure authorization requires an HTTP request")
@@ -245,10 +264,13 @@ func (c *Client) Authorize(req *http.Request) error {
 		return errors.New("the Azure client is not initialised")
 	}
 	c.mu.RLock()
-	endpoint, generation := c.endpoint, c.generation
+	endpoints := c.endpoints
 	c.mu.RUnlock()
-	if endpoint == "" || !cleanURL(req.URL) || req.URL.RawQuery != "" ||
-		req.URL.String() != endpoint+"/chat/completions" ||
+	target := ""
+	if cleanURL(req.URL) && req.URL.RawQuery == "" {
+		target = strings.TrimSuffix(req.URL.String(), "/chat/completions")
+	}
+	if !endpoints[target] || req.URL.String() != target+"/chat/completions" ||
 		(req.Host != "" && req.Host != req.URL.Host) ||
 		req.Method != http.MethodPost || req.RequestURI != "" {
 		return errors.New("the Azure chat target is not verified by a successful discovery")
@@ -259,7 +281,7 @@ func (c *Client) Authorize(req *http.Request) error {
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if c.generation != generation || c.endpoint != endpoint {
+	if !c.endpoints[target] {
 		return errors.New("the Azure discovery changed during authorization")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -342,36 +364,109 @@ func (c *Client) token(ctx context.Context, scope string) (string, error) {
 	return parsed.AccessToken, nil
 }
 
+// statusError is a non-200 ARM answer. Its body is never read or reflected.
+type statusError struct{ status int }
+
+func (e statusError) Error() string {
+	if retryable(e.status) {
+		return fmt.Sprintf("the Azure query failed (HTTP %d); Azure is busy or unavailable, try again later", e.status)
+	}
+	return fmt.Sprintf("the Azure query failed (HTTP %d); check the resource ID and the service principal's Reader role",
+		e.status)
+}
+
+func retryable(status int) bool {
+	switch status {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
+		http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// retryDelay honours Retry-After and otherwise backs off exponentially. A
+// server that asks for a longer pause than maxRetryDelay is not waited for.
+func (c *Client) retryDelay(headers http.Header, attempt int) (time.Duration, bool) {
+	delay := c.retryBase << attempt
+	if raw := headers.Get("Retry-After"); raw != "" {
+		seconds, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil {
+			return 0, false
+		}
+		delay = time.Duration(seconds) * time.Second
+	}
+	return delay, delay <= maxRetryDelay
+}
+
 // getJSON performs one authenticated ARM read within the catalog byte budget.
+// Throttling, server errors and timeouts are retried a few times; every other
+// failure is final.
 func (c *Client) getJSON(ctx context.Context, endpoint string, target any, budget *int64) error {
+	for attempt := 0; ; attempt++ {
+		body, headers, err := c.getOnce(ctx, endpoint, *budget)
+		if err == nil {
+			*budget -= int64(len(body))
+			if err := json.Unmarshal(body, target); err != nil {
+				return errors.New("the Azure response is not valid JSON")
+			}
+			return nil
+		}
+		var status statusError
+		var timeout net.Error
+		transient := (errors.As(err, &status) && retryable(status.status)) ||
+			(ctx.Err() == nil && errors.As(err, &timeout) && timeout.Timeout())
+		if !transient || attempt+1 >= maxAttempts {
+			return err
+		}
+		delay, ok := c.retryDelay(headers, attempt)
+		if deadline, has := ctx.Deadline(); has && delay >= time.Until(deadline) {
+			ok = false
+		}
+		if !ok {
+			return err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return safeError(ctx, ctx.Err(), "Azure query")
+		case <-timer.C:
+		}
+	}
+}
+
+// getOnce performs one authenticated ARM GET.
+func (c *Client) getOnce(ctx context.Context, endpoint string, budget int64) ([]byte, http.Header, error) {
 	token, err := c.token(ctx, armScope)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return errors.New("the Azure query could not be built")
+		return nil, nil, errors.New("the Azure query could not be built")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return safeError(ctx, err, "Azure query")
-	}
-	body, err := readResponse(ctx, resp, *budget)
-	if err != nil {
-		return err
+		return nil, nil, timeoutAware{safeError(ctx, err, "Azure query"), err}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("the Azure query failed (HTTP %d); check the resource ID and the service principal's Reader role",
-			resp.StatusCode)
+		_ = resp.Body.Close()
+		return nil, resp.Header, statusError{status: resp.StatusCode}
 	}
-	*budget -= int64(len(body))
-	if err := json.Unmarshal(body, target); err != nil {
-		return errors.New("the Azure response is not valid JSON")
-	}
-	return nil
+	body, err := readResponse(ctx, resp, budget)
+	return body, resp.Header, err
 }
+
+// timeoutAware keeps the sanitised message but remembers whether the cause was
+// a network timeout, which getJSON retries.
+type timeoutAware struct {
+	error
+	cause error
+}
+
+func (e timeoutAware) Unwrap() []error { return []error{e.error, e.cause} }
 
 // readResponse consumes a bounded response body and always closes it.
 func readResponse(ctx context.Context, resp *http.Response, budget int64) ([]byte, error) {

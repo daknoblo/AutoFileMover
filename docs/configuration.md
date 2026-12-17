@@ -31,13 +31,19 @@ in. Each variable is also accepted with the project prefix
 | `AZURE_CLIENT_ID`     | Application/client ID of the service principal (UUID).                                                                     |
 | `AZURE_CLIENT_SECRET` | **Secret.** Environment only; never written to the database or returned by the API.                                        |
 
-The service principal needs **Reader** on the account to list deployments and
-**Cognitive Services OpenAI User** to run inference.
+`AZURE_RESOURCE_ID` is the anchor: the other OpenAI and AI Services accounts of
+its resource group are discovered as well, each with its own endpoint, and a
+request goes to the account that holds the selected deployment. The service
+principal needs **Reader** on the **resource group** (to list accounts and
+deployments) and **Cognitive Services OpenAI User** on **each account** it uses
+(to run inference). Without Reader on the group only the anchor account is
+available, and the settings page says so.
 
 ## AI endpoint (Azure AI Foundry / Azure OpenAI / OpenAI)
 
 In **Foundry mode** the settings page shows the discovered endpoint and a
-dropdown of every chat-capable deployment, with a **Reload deployments** button.
+dropdown of every chat-capable deployment of the resource group's accounts
+(shown as `deployment · account`), with a **Reload deployments** button.
 Embedding, image, audio, batch and responses-only deployments are filtered out,
 and models that accept no custom temperature are recognised from their metadata.
 Requests are signed with a short-lived Entra token, so no endpoint, API version
