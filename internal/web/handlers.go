@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/daknoblo/AutoFileMover/internal/engine"
+	"github.com/daknoblo/AutoFileMover/internal/foundry"
 	"github.com/daknoblo/AutoFileMover/internal/logbuf"
 	"github.com/daknoblo/AutoFileMover/internal/mediainfo"
 	"github.com/daknoblo/AutoFileMover/internal/store"
@@ -229,6 +230,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 type settingsDTO struct {
 	AIBaseURL    string  `json:"ai_base_url"`
 	AIModel      string  `json:"ai_model"`
+	AIAccount    string  `json:"ai_account"`
 	AIAPIVersion string  `json:"ai_api_version"`
 	AIAPIKey     string  `json:"ai_api_key,omitempty"`
 	HasAPIKey    bool    `json:"has_api_key"`
@@ -248,6 +250,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, settingsDTO{
 		AIBaseURL:    a.AIBaseURL,
 		AIModel:      a.AIModel,
+		AIAccount:    a.AIAccount,
 		AIAPIVersion: a.AIAPIVersion,
 		HasAPIKey:    a.AIAPIKey != "",
 		Threshold:    a.Threshold,
@@ -295,9 +298,19 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid deployment name")
 		return
 	}
+	// The account only exists in Foundry mode, where it is the Azure account
+	// name that holds the deployment; an empty value marks a legacy selection.
+	account := strings.TrimSpace(dto.AIAccount)
+	if !s.engine.Foundry().Enabled() {
+		account = ""
+	} else if account != "" && !foundry.ValidAccountName(account) {
+		writeErr(w, http.StatusBadRequest, "invalid account name")
+		return
+	}
 	err := s.store.SaveAppSettings(r.Context(), store.AppSettings{
 		AIBaseURL:      strings.TrimSpace(dto.AIBaseURL),
 		AIModel:        model,
+		AIAccount:      account,
 		AIAPIVersion:   strings.TrimSpace(dto.AIAPIVersion),
 		AIAPIKey:       dto.AIAPIKey, // empty -> keep existing
 		Threshold:      dto.Threshold,

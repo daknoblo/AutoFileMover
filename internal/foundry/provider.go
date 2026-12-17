@@ -12,15 +12,16 @@ import (
 // rarely, and every refresh costs two Azure round trips.
 const catalogTTL = 5 * time.Minute
 
-// failedCatalogTTL retries a failed discovery quickly, so fixing a permission
-// does not leave the settings page stale for minutes.
+// failedCatalogTTL retries a failed or partial discovery quickly, so fixing a
+// permission does not leave the settings page stale for minutes.
 const failedCatalogTTL = 15 * time.Second
 
 // ErrNotConfigured is returned when no Foundry identity is configured at all.
 var ErrNotConfigured = errors.New("no Azure Foundry identity is configured")
 
-// Provider caches one account's discovery result and serialises refreshes, so
-// concurrent settings requests and scans share a single Azure round trip.
+// Provider caches the discovery result of the configured account and its
+// resource group and serialises refreshes, so concurrent settings requests and
+// scans share a single Azure round trip.
 type Provider struct {
 	enabled  bool
 	client   *Client
@@ -50,12 +51,17 @@ func (p *Provider) Enabled() bool { return p != nil && p.enabled }
 // Status describes the configuration for the settings page. It never exposes
 // the client secret.
 type Status struct {
-	Enabled     bool         `json:"enabled"`
-	ResourceID  string       `json:"resource_id"`
-	TenantID    string       `json:"tenant_id"`
-	ClientID    string       `json:"client_id"`
-	Endpoint    string       `json:"endpoint"`
+	Enabled    bool   `json:"enabled"`
+	ResourceID string `json:"resource_id"`
+	TenantID   string `json:"tenant_id"`
+	ClientID   string `json:"client_id"`
+	// Endpoint is the anchor account's endpoint.
+	Endpoint string `json:"endpoint"`
+	// Accounts lists the discovered accounts; Deployments carries the chat
+	// deployments of all of them, each tagged with its account.
+	Accounts    []Account    `json:"accounts"`
 	Deployments []Deployment `json:"deployments"`
+	Warnings    []Warning    `json:"warnings"`
 	RefreshedAt time.Time    `json:"refreshed_at,omitzero"`
 	Error       string       `json:"error,omitempty"`
 }
@@ -73,13 +79,19 @@ func (p *Provider) Status(ctx context.Context, force bool) Status {
 	snapshot, err := p.Catalog(ctx, force)
 	if err != nil {
 		status.Error = err.Error()
-		status.Deployments = []Deployment{}
+		status.Accounts, status.Deployments, status.Warnings = []Account{}, []Deployment{}, []Warning{}
 		return status
 	}
-	status.Endpoint, status.Deployments, status.RefreshedAt =
-		snapshot.Endpoint, snapshot.Deployments, snapshot.RefreshedAt
+	status.Endpoint, status.Accounts, status.Deployments, status.Warnings, status.RefreshedAt =
+		snapshot.Endpoint, snapshot.Accounts, snapshot.Deployments, snapshot.Warnings, snapshot.RefreshedAt
+	if status.Accounts == nil {
+		status.Accounts = []Account{}
+	}
 	if status.Deployments == nil {
 		status.Deployments = []Deployment{}
+	}
+	if status.Warnings == nil {
+		status.Warnings = []Warning{}
 	}
 	return status
 }
@@ -107,14 +119,16 @@ func (p *Provider) Catalog(ctx context.Context, force bool) (Snapshot, error) {
 	snapshot, refreshErr, lastAttempt := p.snapshot, p.refreshErr, p.lastAttempt
 	p.mu.Unlock()
 	ttl := catalogTTL
-	if refreshErr != nil {
+	if refreshErr != nil || len(snapshot.Warnings) > 0 {
 		ttl = failedCatalogTTL
 	}
 	if !force && !lastAttempt.IsZero() && time.Since(lastAttempt) < ttl {
 		return snapshot, refreshErr
 	}
 
-	snapshot, err := p.client.Refresh(ctx)
+	// The previous result only backs up accounts that fail now; a group-wide
+	// failure never discards it.
+	snapshot, err := p.client.RefreshGroup(ctx, snapshot)
 	if err != nil {
 		snapshot = Snapshot{}
 	}

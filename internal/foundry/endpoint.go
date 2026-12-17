@@ -71,6 +71,19 @@ func validateResourceID(id string) error {
 	return nil
 }
 
+// sameGroup reports whether both IDs are valid accounts of one subscription and
+// resource group. It accepts nothing else, whatever ARM or the database says.
+func sameGroup(a, b string) bool {
+	if validateResourceID(a) != nil || validateResourceID(b) != nil {
+		return false
+	}
+	return strings.EqualFold(strings.Join(strings.Split(a, "/")[:5], "/"),
+		strings.Join(strings.Split(b, "/")[:5], "/"))
+}
+
+// ValidAccountName reports whether s can name a Cognitive Services account.
+func ValidAccountName(s string) bool { return validAccount(s) }
+
 // cleanURL rejects the URL shapes that could redirect a credential elsewhere.
 func cleanURL(u *url.URL) bool {
 	return u != nil && u.Scheme == "https" && u.Host != "" && u.User == nil &&
@@ -143,10 +156,10 @@ func (c *Client) resourceURL(path string) string {
 }
 
 // paginationURL resolves a continuation link and requires it to address the
-// deployments of the very same account, so a hostile page cannot move the
-// access token to another host.
-func (c *Client) paginationURL(current, raw string) (string, error) {
-	invalid := errors.New("the Azure page link does not unambiguously address the same account's deployments")
+// very same ARM collection path, so a hostile page cannot move the access token
+// to another host or to another resource.
+func (c *Client) paginationURL(current, raw, path string) (string, error) {
+	invalid := errors.New("the Azure page link does not unambiguously address the same collection")
 	next, err := url.Parse(raw)
 	if err != nil || len(raw) > 16384 || raw != strings.TrimSpace(raw) ||
 		strings.Contains(raw, "#") || next.User != nil || next.Opaque != "" ||
@@ -169,7 +182,7 @@ func (c *Client) paginationURL(current, raw string) (string, error) {
 		return "", invalid
 	}
 	if !cleanURL(next) || !strings.EqualFold(next.Host, armHost.Host) ||
-		!strings.EqualFold(next.Path, c.resourceID+"/deployments") {
+		!strings.EqualFold(next.Path, path) {
 		return "", invalid
 	}
 	query, err := url.ParseQuery(next.RawQuery)
@@ -183,7 +196,7 @@ func (c *Client) paginationURL(current, raw string) (string, error) {
 	}
 	query.Set("api-version", apiVersion)
 	next.Host = armHost.Host
-	next.Path = c.resourceID + "/deployments"
+	next.Path = path
 	next.RawQuery = query.Encode()
 	return next.String(), nil
 }

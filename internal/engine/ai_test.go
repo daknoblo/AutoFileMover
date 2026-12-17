@@ -87,36 +87,63 @@ func TestAIClientRequiresASelectedDeployment(t *testing.T) {
 	}
 }
 
-func TestFoundryConfigUsesTheSelectionEvenWhenTheCatalogIsStale(t *testing.T) {
-	snapshot := foundry.Snapshot{
-		Endpoint: "https://res.services.ai.azure.com/openai/v1",
-		Deployments: []foundry.Deployment{
-			{Name: "chat", ModelName: "gpt-4o", Reasoning: false},
-			{Name: "reasoner", ModelName: "o3-mini", Reasoning: true},
+const (
+	anchorEndpoint   = "https://anchor.openai.azure.com/openai/v1"
+	neighbourV1      = "https://neighbour.services.ai.azure.com/openai/v1"
+	secondNeighbourV = "https://second.openai.azure.com/openai/v1"
+)
+
+// groupSnapshot mirrors a resource group in which the anchor account holds no
+// chat model: the usable deployments live in neighbouring accounts.
+func groupSnapshot() foundry.Snapshot {
+	return foundry.Snapshot{
+		ResourceID: "/anchor-id",
+		Accounts: []foundry.Account{
+			{Name: "anchor", Endpoint: anchorEndpoint, Anchor: true,
+				Deployments: []foundry.Deployment{{Name: "chat", Account: "anchor", ModelName: "gpt-4o"}}},
+			{Name: "neighbour", Endpoint: neighbourV1, Deployments: []foundry.Deployment{
+				{Name: "gpt-6.3-astra", Account: "neighbour", ModelName: "gpt-6.3-astra", Reasoning: true},
+				{Name: "chat", Account: "neighbour", ModelName: "gpt-4o"},
+				{Name: "shared", Account: "neighbour", ModelName: "gpt-4o"},
+			}},
+			{Name: "second", Endpoint: secondNeighbourV, Deployments: []foundry.Deployment{
+				{Name: "shared", Account: "second", ModelName: "gpt-4o"},
+				{Name: "only-second", Account: "second", ModelName: "o3-mini", Reasoning: true},
+			}},
 		},
 	}
+}
+
+func TestFoundryConfigSendsTheRequestToTheAccountOfTheDeployment(t *testing.T) {
+	snapshot := groupSnapshot()
 	cases := []struct {
-		name, selected string
-		wantReasoning  bool
+		name, account, selected, wantURL string
+		wantReasoning                    bool
 	}{
-		{"listed non-reasoning deployment", "chat", false},
-		{"listed reasoning deployment", "reasoner", true},
-		{"surrounding whitespace", "  chat  ", false},
-		// A cached listing can be stale or momentarily empty; only Azure can
-		// decide whether the call works, so the selection is still used.
-		{"deployment missing from the catalog", "gpt-6-astra", true},
+		{"deployment only in a neighbour", "neighbour", "gpt-6.3-astra", neighbourV1, true},
+		{"same name on the anchor", "anchor", "chat", anchorEndpoint, false},
+		{"same name in the neighbour", "neighbour", "chat", neighbourV1, false},
+		{"same name in two other accounts", "second", "shared", secondNeighbourV, false},
+		{"account name is case-insensitive", "NEIGHBOUR", "gpt-6.3-astra", neighbourV1, true},
+		{"surrounding whitespace", " second ", "  only-second  ", secondNeighbourV, true},
+		// A listing can be stale; the account is still known, so its endpoint is used.
+		{"listed nowhere in a known account", "neighbour", "gpt-6-astra", neighbourV1, true},
+		// A selection stored before accounts were tracked.
+		{"legacy selection on the anchor", "", "chat", anchorEndpoint, false},
+		{"legacy selection found by unique name", "", "gpt-6.3-astra", neighbourV1, true},
+		{"legacy selection listed nowhere", "", "gpt-6-astra", anchorEndpoint, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := foundryConfig(snapshot, tc.selected)
+			cfg, err := foundryConfig(snapshot, tc.account, tc.selected)
 			if err != nil {
 				t.Fatalf("foundryConfig: %v", err)
 			}
 			if cfg.Model != strings.TrimSpace(tc.selected) {
 				t.Errorf("model = %q", cfg.Model)
 			}
-			if cfg.BaseURL != snapshot.Endpoint {
-				t.Errorf("base url = %q", cfg.BaseURL)
+			if cfg.BaseURL != tc.wantURL {
+				t.Errorf("base url = %q, want %q", cfg.BaseURL, tc.wantURL)
 			}
 			if cfg.Reasoning != tc.wantReasoning {
 				t.Errorf("reasoning = %v, want %v", cfg.Reasoning, tc.wantReasoning)
@@ -128,15 +155,28 @@ func TestFoundryConfigUsesTheSelectionEvenWhenTheCatalogIsStale(t *testing.T) {
 	}
 }
 
+func TestFoundryConfigRefusesAnUnknownOrAmbiguousAccount(t *testing.T) {
+	snapshot := groupSnapshot()
+	if _, err := foundryConfig(snapshot, "removed-account", "chat"); err == nil ||
+		!strings.Contains(err.Error(), "removed-account") {
+		t.Fatalf("err = %v; an account outside the group has no verified endpoint", err)
+	}
+	// "shared" exists in two neighbours and not on the anchor, so a selection
+	// without an account cannot be attributed.
+	if _, err := foundryConfig(snapshot, "", "shared"); err == nil ||
+		!strings.Contains(err.Error(), "several") {
+		t.Fatalf("err = %v; want the ambiguity hint", err)
+	}
+}
+
 func TestFoundryConfigNeedsASelectionAndAnEndpoint(t *testing.T) {
-	withEndpoint := foundry.Snapshot{Endpoint: "https://res.services.ai.azure.com/openai/v1"}
-	if _, err := foundryConfig(withEndpoint, "   "); err == nil ||
+	if _, err := foundryConfig(groupSnapshot(), "", "   "); err == nil ||
 		!strings.Contains(err.Error(), "select") {
 		t.Fatalf("err = %v; want the missing-selection hint", err)
 	}
 	// An empty discovery result leaves no endpoint to talk to, which must be
 	// reported instead of producing a client with an empty base URL.
-	if _, err := foundryConfig(foundry.Snapshot{}, "chat"); err == nil ||
+	if _, err := foundryConfig(foundry.Snapshot{}, "", "chat"); err == nil ||
 		!strings.Contains(err.Error(), "endpoint") {
 		t.Fatalf("err = %v; want the missing-endpoint hint", err)
 	}

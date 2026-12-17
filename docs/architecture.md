@@ -60,9 +60,14 @@ why it failed. Terminal history is kept and can be cleared explicitly.
 
 The chat client speaks the OpenAI, Azure OpenAI and Foundry v1 request shapes
 and resolves which one to use from the configured base URL. With an Azure
-identity configured, `internal/foundry` discovers the account's endpoint and its
-chat-capable deployments over ARM and signs each request with a short-lived
-Entra token, so no endpoint or key is entered by hand. Discovery is cached and
+identity configured, `internal/foundry` discovers the anchor account and the other
+OpenAI/AI Services accounts of its resource group (ARM, at most four in
+parallel, with retries for transient errors), reads each account's endpoint and
+chat-capable deployments, and signs each request with a short-lived Entra token
+for exactly the endpoints it verified, so no endpoint or key is entered by hand.
+A deployment is identified by account and name, and the call goes to its
+account's endpoint. A failing account or an unreadable group keeps the anchor and
+the last good data usable and surfaces a warning. Discovery is cached and
 coalesced; a failure never aborts a scan — detection keeps working and the
 candidates go to manual review.
 

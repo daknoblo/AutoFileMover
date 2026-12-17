@@ -144,6 +144,45 @@ func TestSettingsRejectAnUnusableDeploymentName(t *testing.T) {
 	}
 }
 
+func TestSettingsStoreTheAccountOfTheSelectedDeployment(t *testing.T) {
+	read := func(ts *httptest.Server, body string) (int, string, string) {
+		resp := putJSON(t, ts.URL+"/api/settings", body)
+		defer resp.Body.Close()
+		var saved struct {
+			AIModel   string `json:"ai_model"`
+			AIAccount string `json:"ai_account"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&saved)
+		return resp.StatusCode, saved.AIModel, saved.AIAccount
+	}
+
+	foundryServer := testFoundryServer(t, foundry.Identity{ResourceID: "nonsense", TenantID: "x",
+		ClientID: "y", ClientSecret: "z"})
+	if status, model, account := read(foundryServer,
+		`{"ai_model":"gpt-6.3-astra","ai_account":"ddf6-foundry-pl","threshold":0.9}`); status != http.StatusOK ||
+		model != "gpt-6.3-astra" || account != "ddf6-foundry-pl" {
+		t.Fatalf("saved %d %q %q", status, model, account)
+	}
+	// A selection stored before accounts existed has no account.
+	if status, _, account := read(foundryServer, `{"ai_model":"chat","threshold":0.9}`); status != http.StatusOK || account != "" {
+		t.Fatalf("legacy selection: %d %q", status, account)
+	}
+	for _, bad := range []string{"../x", "a b", "a/b", strings.Repeat("x", 65)} {
+		body, _ := json.Marshal(map[string]any{"ai_model": "chat", "ai_account": bad, "threshold": 0.9})
+		if status, _, _ := read(foundryServer, string(body)); status != http.StatusBadRequest {
+			t.Errorf("account %q accepted with status %d", bad, status)
+		}
+	}
+
+	// The manual mode has no accounts and must not store one.
+	manual, _, _ := testHTTP(t)
+	if status, model, account := read(manual,
+		`{"ai_model":"gpt-4o","ai_account":"leftover","threshold":0.9}`); status != http.StatusOK ||
+		model != "gpt-4o" || account != "" {
+		t.Fatalf("manual mode saved %d %q %q", status, model, account)
+	}
+}
+
 func TestSettingsKeepPublisherStyleModelNamesInManualMode(t *testing.T) {
 	// An OpenAI-compatible proxy addresses models as publisher/model, and that
 	// name travels in the request body rather than a URL path.

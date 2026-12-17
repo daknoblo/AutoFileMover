@@ -108,11 +108,12 @@
 			<h2 data-i18n="ai_title">KI &amp; Verhalten</h2>
 			<form id="settingsForm" class="stacked-form">
 				<div id="foundryBlock" hidden>
-					<label><span data-i18n="ai_deployment">Foundry-Deployment</span> <small data-i18n="ai_deployment_hint">Aus Azure ermittelt; Zugangsdaten kommen aus den Umgebungsvariablen.</small>
+					<label><span data-i18n="ai_deployment">Foundry-Deployment</span> <small data-i18n="ai_deployment_hint">Aus allen Foundry-/OpenAI-Konten der Ressourcengruppe ermittelt; Zugangsdaten kommen aus den Umgebungsvariablen.</small>
 						<select id="aiDeployment"></select>
 					</label>
 					<p id="foundryMeta" class="hint"></p>
 					<p id="foundryError" class="form-error" hidden></p>
+					<ul id="foundryWarnings" class="form-warning" hidden></ul>
 				</div>
 				<div id="manualBlock">
 					<label><span data-i18n="ai_base_url">KI Endpoint (Base URL)</span>

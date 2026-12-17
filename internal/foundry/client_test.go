@@ -356,6 +356,8 @@ func TestProviderCachesAndForcesDiscovery(t *testing.T) {
 			writeToken(w)
 		case r.URL.Path == testResourceID:
 			_, _ = fmt.Fprint(w, accountJSON)
+		case r.URL.Path == testGroupPath:
+			_, _ = fmt.Fprintf(w, `{"value":[{"id":%q,"kind":"OpenAI"}]}`, testResourceID)
 		default:
 			_, _ = fmt.Fprintf(w, `{"value":[%s]}`, deploymentJSON("chat", "gpt-4o", "OpenAI"))
 		}
@@ -367,19 +369,20 @@ func TestProviderCachesAndForcesDiscovery(t *testing.T) {
 			t.Fatalf("Catalog = %+v, %v", snapshot, err)
 		}
 	}
+	// The anchor account, its deployments and the resource-group listing.
 	_, arm := fake.counts()
-	if arm != 2 {
+	if arm != 3 {
 		t.Fatalf("arm calls = %d; a cached catalog must not re-query Azure", arm)
 	}
 	if _, err := p.Catalog(t.Context(), true); err != nil {
 		t.Fatal(err)
 	}
-	if _, arm = fake.counts(); arm != 4 {
+	if _, arm = fake.counts(); arm != 6 {
 		t.Fatalf("arm calls = %d; a forced refresh must re-query Azure", arm)
 	}
 
 	status := p.Status(t.Context(), false)
-	if !status.Enabled || status.Error != "" || len(status.Deployments) != 1 ||
+	if !status.Enabled || status.Error != "" || len(status.Deployments) != 1 || len(status.Accounts) != 1 ||
 		status.ResourceID != testResourceID || status.TenantID != testTenant || status.ClientID != testClient {
 		t.Fatalf("status = %+v", status)
 	}

@@ -63,35 +63,41 @@ func (e *Engine) aiConfig(ctx context.Context, settings store.AppSettings) (ai.C
 	if err != nil {
 		return ai.Config{}, err
 	}
-	cfg, err := foundryConfig(snapshot, settings.AIModel)
+	cfg, err := foundryConfig(snapshot, settings.AIAccount, settings.AIModel)
 	if err != nil {
 		return ai.Config{}, err
 	}
-	if _, listed := snapshot.Find(cfg.Model); !listed {
+	if _, _, listed, _ := snapshot.Resolve(settings.AIAccount, cfg.Model); !listed {
 		e.log.Warn("selected deployment is not in the Azure catalog; using it anyway",
-			"deployment", cfg.Model)
+			"deployment", cfg.Model, "account", settings.AIAccount)
 	}
 	cfg.Logger, cfg.Authorize = e.log, e.foundry.Authorize
 	return cfg, nil
 }
 
 // foundryConfig turns a discovery result and the stored selection into a chat
-// configuration. The catalog is a convenience list, not an authority: a
-// deployment it does not mention is still used, because only Azure can decide
-// whether a call succeeds and a stale listing must never block a valid choice.
-func foundryConfig(snapshot foundry.Snapshot, selected string) (ai.Config, error) {
+// configuration. The request goes to the endpoint of the account that holds the
+// deployment, which can differ from the configured anchor account. The catalog
+// is a convenience list, not an authority: a deployment it does not mention is
+// still used, because only Azure can decide whether a call succeeds and a stale
+// listing must never block a valid choice.
+func foundryConfig(snapshot foundry.Snapshot, account, selected string) (ai.Config, error) {
 	model := strings.TrimSpace(selected)
 	if model == "" {
 		return ai.Config{}, fmt.Errorf("select an Azure Foundry chat deployment in the settings")
 	}
-	if snapshot.Endpoint == "" {
+	target, deployment, listed, err := snapshot.Resolve(account, model)
+	if err != nil {
+		return ai.Config{}, err
+	}
+	if target.Endpoint == "" {
 		return ai.Config{}, fmt.Errorf("the Azure endpoint has not been discovered yet; reload the deployments in the settings")
 	}
-	cfg := ai.Config{BaseURL: snapshot.Endpoint, Model: model}
+	cfg := ai.Config{BaseURL: target.Endpoint, Model: model}
 	// An unlisted deployment has unknown sampling constraints, so its default
 	// temperature is kept rather than risking a rejected request.
 	cfg.Reasoning = true
-	if deployment, ok := snapshot.Find(model); ok {
+	if listed {
 		cfg.Reasoning = deployment.Reasoning
 	}
 	return cfg, nil
