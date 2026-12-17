@@ -52,9 +52,12 @@ func (e *Engine) Foundry() *foundry.Provider { return e.foundry }
 // and a short-lived token replaces the stored API key.
 func (e *Engine) aiConfig(ctx context.Context, settings store.AppSettings) (ai.Config, error) {
 	if !e.foundry.Enabled() {
+		// A known reasoning model skips the temperature from the first call; the
+		// client's runtime retry still covers every name this table does not know.
 		return ai.Config{Logger: e.log,
 			BaseURL: settings.AIBaseURL, APIKey: settings.AIAPIKey,
-			Model: settings.AIModel, APIVersion: settings.AIAPIVersion}, nil
+			Model: settings.AIModel, APIVersion: settings.AIAPIVersion,
+			Reasoning: foundry.KnownReasoning(settings.AIModel)}, nil
 	}
 	snapshot, err := e.foundry.Catalog(ctx, false)
 	if err != nil {

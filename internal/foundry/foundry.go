@@ -71,6 +71,16 @@ var chatProfiles = map[string]bool{
 	"gpt-5-chat": false, "gpt-5-chat-latest": false,
 	"gpt-5.1": true, "gpt-5.1-chat": false,
 	"gpt-5.2": true, "gpt-5.2-chat": false,
+
+	"gpt-5.4": true, "gpt-5.4-mini": true, "gpt-5.4-nano": true,
+	"gpt-5.5": true,
+
+	"gpt-5.6-sol": true, "gpt-5.6-terra": true, "gpt-5.6-luna": true,
+
+	"gpt-6-astra": true, "gpt-6.2-astra": true, "gpt-6.3-astra": true,
+
+	"gpt-chat-latest": false,
+
 	"o1": true, "o1-mini": true, "o1-preview": true,
 	"o3": true, "o3-mini": true, "o4-mini": true,
 	"model-router": true,
@@ -227,4 +237,12 @@ func (d Deployment) SupportsChat() bool {
 func (d Deployment) reasoningSafe() bool {
 	reasoning, known := chatProfiles[canonicalModel(d.ModelName)]
 	return !known || reasoning
+}
+
+// KnownReasoning reports whether the model name is a known OpenAI reasoning
+// model, which must be sent neither a temperature nor max_tokens. Unknown names
+// return false, so a manually configured endpoint keeps its defaults and relies
+// on the runtime retry instead.
+func KnownReasoning(model string) bool {
+	return chatProfiles[canonicalModel(model)]
 }
