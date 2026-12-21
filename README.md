@@ -403,9 +403,9 @@ scan as SARIF.
 `.github/workflows/docs.yml` regenerates the screenshots and the demo page and
 deploys the documentation site to GitHub Pages.
 
-- `main`: tag `stable`
+- `main`: tags `latest` and `stable` (newest `main` build)
 - `develop`: tag `dev`
-- Releases: via git tag `vX.Y.Z` (semver tags are generated)
+- Releases: via git tag `vX.Y.Z` (fixed `X.Y.Z` and `X.Y` tags; they never move `latest`)
 
 ## Project structure
 

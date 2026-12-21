@@ -48,7 +48,7 @@ services:
 
 | Tag              | Contents                          |
 | ---------------- | --------------------------------- |
-| `stable`, `latest` | Newest release from `main`      |
+| `stable`, `latest` | Newest build from `main`        |
 | `1.3`, `1.3.0`   | Pinned release versions           |
 | `dev`            | Newest build from `develop`       |
 

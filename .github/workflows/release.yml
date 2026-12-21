@@ -75,8 +75,11 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # Tag builds must not move latest; it follows the newest main build.
+          flavor: latest=false
           tags: |
             type=raw,value=stable,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=raw,value=dev,enable=${{ github.ref == 'refs/heads/develop' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -148,7 +151,7 @@ jobs:
           {
             printf '## Container image\n\n'
             printf '```\ndocker pull %s:%s\n```\n\n' "$IMAGE" "$SEMVER"
-            printf 'Also tagged `%s`, `stable` and `latest`. Built for `linux/amd64`\n' "$MINOR"
+            printf 'Also tagged `%s`. `stable` and `latest` follow the newest `main` build. Built for `linux/amd64`\n' "$MINOR"
             printf 'and `linux/arm64`, signed keyless with cosign and published with an SBOM.\n\n'
             printf 'Digest: `%s`\n\n' "$DIGEST"
             printf 'Verify the signature:\n\n'
