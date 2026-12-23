@@ -42,6 +42,9 @@ var (
 	ErrTargetDirMissing = errors.New("Zielordner existiert nicht")
 	// ErrInvalidResolution is returned for an unknown conflict resolution.
 	ErrInvalidResolution = errors.New("invalid resolution")
+	// ErrFolderNotEmpty is returned when a folder planned for removal as empty
+	// has received files in the meantime.
+	ErrFolderNotEmpty = errors.New("Ordner ist nicht mehr leer – nichts gelöscht")
 )
 
 // IsPermanent reports whether err can never succeed on a retry, so the queue
@@ -63,7 +66,8 @@ func IsPermanent(err error) bool {
 		errors.Is(err, ErrInvalidFolderName),
 		errors.Is(err, ErrNoConflict),
 		errors.Is(err, ErrTargetDirMissing),
-		errors.Is(err, ErrInvalidResolution):
+		errors.Is(err, ErrInvalidResolution),
+		errors.Is(err, ErrFolderNotEmpty):
 		return true
 	}
 	return false

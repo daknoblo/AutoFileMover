@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/daknoblo/AutoFileMover/internal/ai"
 	"github.com/daknoblo/AutoFileMover/internal/mover"
+	"github.com/daknoblo/AutoFileMover/internal/scanner"
 	"github.com/daknoblo/AutoFileMover/internal/store"
 )
 
@@ -252,7 +254,11 @@ func (e *Engine) execFile(ctx context.Context, item *store.Item, f *store.File, 
 		f.Conflict = nil
 		e.log.Info("moved file", "file", f.RelPath, "dest", dest)
 	case store.FileActionDelete:
-		if err := mover.Delete(ctx, src); err != nil {
+		del := mover.Delete
+		if f.RelPath == "" {
+			del = removeEmptyFolder
+		}
+		if err := del(ctx, src); err != nil {
 			return err
 		}
 		e.log.Info("deleted file", "file", src)
@@ -261,6 +267,29 @@ func (e *Engine) execFile(ctx context.Context, item *store.Item, f *store.File, 
 	}
 	f.Action = action
 	f.Done = true
+	return nil
+}
+
+// removeEmptyFolder carries out the "empty folder" plan. Files may have arrived
+// since it was made, so the folder is read again and only empty directories are
+// ever removed, never a tree with content.
+func removeEmptyFolder(ctx context.Context, path string) error {
+	c, err := scanner.Inspect(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if len(c.Files) > 0 || c.SkippedFiles > 0 {
+		return fmt.Errorf("%w: %s", ErrFolderNotEmpty, path)
+	}
+	if err := mover.RemoveEmptyDirs(ctx, path); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %s", ErrFolderNotEmpty, path)
+	}
 	return nil
 }
 
