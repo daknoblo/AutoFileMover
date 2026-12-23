@@ -271,7 +271,7 @@ func TestOnlyClearSamplesAreDeletedAutomatically(t *testing.T) {
 		{"episode, other notation", store.File{RelPath: "Show - 01.mkv", Size: 2000 * mb}, store.File{RelPath: "Show - 02.mkv", Size: 300 * mb}, store.FileActionKeep},
 		{"movie part", store.File{RelPath: "Movie.CD1.avi", Size: 900 * mb}, store.File{RelPath: "Movie.CD2.avi", Size: 200 * mb}, store.FileActionKeep},
 		{"title contains marker word", store.File{RelPath: "Trailer.Park.Show.S01E01.mkv", Size: 2000 * mb}, store.File{RelPath: "Trailer.Park.Show.S01E02.mkv", Size: 300 * mb}, store.FileActionKeep},
-		{"episode titled like a marker", store.File{RelPath: "Show.S01E01.mkv", Size: 400 * mb}, store.File{RelPath: "Show.S01E02.The.Sample.mkv", Size: 300 * mb}, store.FileActionKeep},
+		{"episode titled like a marker", store.File{RelPath: "Show.S01E01.mkv", Size: 2000 * mb}, store.File{RelPath: "Show.S01E02.The.Sample.mkv", Size: 300 * mb}, store.FileActionKeep},
 		{"unnamed extra", store.File{RelPath: "movie.mkv", Size: 5000 * mb}, store.File{RelPath: "second.m2ts", Size: 45 * mb}, store.FileActionKeep},
 		{"sample suffix", store.File{RelPath: "Show.S01E01.mkv", Size: 2000 * mb}, store.File{RelPath: "Show.S01E01-sample.mkv", Size: 45 * mb}, store.FileActionDelete},
 		{"sample prefix", store.File{RelPath: "movie.mkv", Size: 5000 * mb}, store.File{RelPath: "sample-movie.mkv", Size: 45 * mb}, store.FileActionDelete},

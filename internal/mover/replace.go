@@ -54,7 +54,12 @@ func Replace(ctx context.Context, src, dest, old string, size int64) error {
 		return fmt.Errorf("source changed since it was reviewed: %s: %w", src, fs.ErrExist)
 	}
 
-	if existing, err := os.Lstat(dest); err == nil {
+	existing, err := os.Lstat(dest)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// An unreadable destination must not be taken for a free one.
+		return fmt.Errorf("destination: %w", err)
+	}
+	if err == nil {
 		if os.SameFile(info, existing) {
 			return fmt.Errorf("source and destination are the same file: %s: %w", dest, fs.ErrExist)
 		}

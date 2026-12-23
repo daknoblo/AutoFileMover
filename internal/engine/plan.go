@@ -208,7 +208,8 @@ func (e *Engine) execFile(ctx context.Context, item *store.Item, f *store.File, 
 	if item.IsSingleFile() {
 		// A folder holding one file of its own name is not a loose file: acting on
 		// the folder would take along whatever arrived in it since.
-		if info, err := os.Lstat(item.SourcePath); err != nil || !info.IsDir() {
+		info, err := os.Lstat(item.SourcePath)
+		if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir()) {
 			src = item.SourcePath
 		}
 	}
@@ -411,39 +412,46 @@ func hasExtraMarker(relPath string) bool {
 // protectVideos turns every AI delete of a video into a manual review unless the
 // video clearly is a sample or trailer. Episodes, movie parts and the feature
 // can look like junk to a model, and a deletion cannot be undone. Next to other
-// videos a sample must also be far smaller than the largest of them; on its own
-// it must not be numbered like an episode or part.
+// videos a sample must also be far smaller than the largest of them (for an
+// episode: than that same episode); on its own it must not be numbered like an
+// episode or part.
 //
 // Only AI decisions pass through here; an explicit per-file choice by the user
 // takes a different path and is never overridden.
 func protectVideos(files []store.File) {
-	// Completed files count: once the feature has been moved, its sample must
-	// stay deletable.
-	hasMain, largest := false, int64(0)
-	for _, f := range files {
-		if isFootage(f.RelPath) && !hasExtraMarker(f.RelPath) {
-			hasMain = true
-			largest = max(largest, f.Size)
-		}
-	}
 	for i := range files {
 		f := &files[i]
 		if f.Done || f.Action != store.FileActionDelete || !isFootage(f.RelPath) {
 			continue
 		}
-		name := filepath.Base(f.RelPath)
-		clear := hasExtraMarker(f.RelPath) && f.Size < maxSampleSize
-		if clear && hasMain {
-			clear = f.Size <= largest/4
-		} else if clear {
-			clear = mediainfo.Episode(name) == "" && !rePartName.MatchString(name)
-		}
-		if !clear {
+		if !clearlyExtra(files, f) {
 			f.Action = store.FileActionKeep
 			f.TargetPath = ""
 			f.Reason = "not clearly a sample or trailer; needs review before deletion"
 		}
 	}
+}
+
+func clearlyExtra(files []store.File, f *store.File) bool {
+	if !hasExtraMarker(f.RelPath) || f.Size >= maxSampleSize {
+		return false
+	}
+	name := filepath.Base(f.RelPath)
+	episode := mediainfo.Episode(name)
+	// Completed files count: once the feature has been moved, its sample must
+	// stay deletable.
+	found, largest := false, int64(0)
+	for _, o := range files {
+		if isFootage(o.RelPath) && !hasExtraMarker(o.RelPath) &&
+			(episode == "" || mediainfo.Episode(filepath.Base(o.RelPath)) == episode) {
+			found = true
+			largest = max(largest, o.Size)
+		}
+	}
+	if found {
+		return f.Size <= largest/4
+	}
+	return episode == "" && !rePartName.MatchString(name)
 }
 
 // anyUndecidedVideo reports whether a video still waits for a decision, which

@@ -138,8 +138,9 @@ must hold, otherwise the file goes to manual review, whatever the model says:
 - it sits in a `Sample`/`Trailer` folder, its name ends in `sample`, `trailer` or
   `teaser`, or starts with `sample-`;
 - it is smaller than 1 GiB;
-- next to other videos it is at most a quarter of the largest one; on its own it
-  carries no episode or part number.
+- next to other videos it is at most a quarter of the largest one (a sample that
+  names an episode: of that same episode); on its own it carries no episode or
+  part number.
 
 An item with a video awaiting that decision is never processed automatically. An
 explicit per-file choice you make yourself is never overridden.
