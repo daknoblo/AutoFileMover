@@ -7,9 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/daknoblo/AutoFileMover/internal/ai"
+	"github.com/daknoblo/AutoFileMover/internal/mediainfo"
 	"github.com/daknoblo/AutoFileMover/internal/mover"
 	"github.com/daknoblo/AutoFileMover/internal/scanner"
 	"github.com/daknoblo/AutoFileMover/internal/store"
@@ -366,49 +368,89 @@ func applyDecisions(files []store.File, decisions []ai.FileDecision, destDir str
 			files[i].TargetPath = filepath.Join(destDir, filepath.Base(files[i].RelPath))
 		}
 	}
-	protectMainVideo(files)
+	protectVideos(files)
 }
 
-// sampleMarkers name a video that is deliberately not the feature, so deleting
-// it is the expected outcome even when it is the only video present.
-var sampleMarkers = []string{"sample", "trailer", "proof", "teaser"}
+// maxSampleSize bounds what can pass as a sample or trailer. Anything larger is
+// reviewed, whatever it is called.
+const maxSampleSize = 1 << 30
 
-// protectMainVideo downgrades a delete of the largest video file to a manual
-// review. Discarding junk is cheap to redo, but deleting the feature itself is
-// irreversible, so a model that mixes up the main file and a sample must not be
-// able to destroy the download. A video whose own name marks it as a sample is
-// left alone, which keeps a sample-only folder cleanable.
+var (
+	// reExtraName matches a marker at the end of a name, or "sample-" in front.
+	// The same words elsewhere are part of a title ("Trailer Park Boys").
+	reExtraName = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])(?:sample|trailer|teaser)\d?[\])]?$|^sample-`)
+	// rePartName matches episode and part numbers that mediainfo does not read.
+	rePartName = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:e|ep|episode|folge|part|pt|cd|dvd|disc|disk|teil)[\s._-]*\d{1,3}(?:[^a-z0-9]|$)|\s-\s\d{1,4}(?:\D|$)`)
+)
+
+var extraFolders = map[string]bool{"sample": true, "samples": true, "trailer": true, "trailers": true}
+
+// protectedVideoExts are all formats holding footage, a superset of videoExts.
+var protectedVideoExts = map[string]bool{
+	".m2ts": true, ".mts": true, ".m2v": true, ".webm": true, ".flv": true, ".vob": true,
+	".iso": true, ".img": true, ".ogv": true, ".ogm": true, ".divx": true, ".3gp": true,
+}
+
+func isFootage(relPath string) bool {
+	return isVideo(relPath) || protectedVideoExts[strings.ToLower(filepath.Ext(relPath))]
+}
+
+// hasExtraMarker reports whether the name or folder marks a video as a sample or
+// trailer.
+func hasExtraMarker(relPath string) bool {
+	parts := strings.Split(filepath.ToSlash(relPath), "/")
+	for _, dir := range parts[:len(parts)-1] {
+		if extraFolders[strings.ToLower(dir)] {
+			return true
+		}
+	}
+	name := parts[len(parts)-1]
+	return reExtraName.MatchString(strings.TrimSuffix(name, filepath.Ext(name)))
+}
+
+// protectVideos turns every AI delete of a video into a manual review unless the
+// video clearly is a sample or trailer. Episodes, movie parts and the feature
+// can look like junk to a model, and a deletion cannot be undone. Next to other
+// videos a sample must also be far smaller than the largest of them; on its own
+// it must not be numbered like an episode or part.
 //
 // Only AI decisions pass through here; an explicit per-file choice by the user
 // takes a different path and is never overridden.
-func protectMainVideo(files []store.File) {
-	// Completed files count when looking for the feature: once it has been
-	// moved, a small leftover video is junk and must stay deletable.
-	main := -1
+func protectVideos(files []store.File) {
+	// Completed files count: once the feature has been moved, its sample must
+	// stay deletable.
+	hasMain, largest := false, int64(0)
+	for _, f := range files {
+		if isFootage(f.RelPath) && !hasExtraMarker(f.RelPath) {
+			hasMain = true
+			largest = max(largest, f.Size)
+		}
+	}
 	for i := range files {
-		if !videoExts[strings.ToLower(filepath.Ext(files[i].RelPath))] {
+		f := &files[i]
+		if f.Done || f.Action != store.FileActionDelete || !isFootage(f.RelPath) {
 			continue
 		}
-		if main == -1 || files[i].Size > files[main].Size {
-			main = i
+		name := filepath.Base(f.RelPath)
+		clear := hasExtraMarker(f.RelPath) && f.Size < maxSampleSize
+		if clear && hasMain {
+			clear = f.Size <= largest/4
+		} else if clear {
+			clear = mediainfo.Episode(name) == "" && !rePartName.MatchString(name)
+		}
+		if !clear {
+			f.Action = store.FileActionKeep
+			f.TargetPath = ""
+			f.Reason = "not clearly a sample or trailer; needs review before deletion"
 		}
 	}
-	if main == -1 || files[main].Done || files[main].Action != store.FileActionDelete {
-		return
-	}
-	if isSampleName(files[main].RelPath) {
-		return
-	}
-	files[main].Action = store.FileActionKeep
-	files[main].TargetPath = ""
-	files[main].Reason = "largest video file; needs review before deletion"
 }
 
-// isSampleName reports whether the file name itself marks the video as a sample.
-func isSampleName(relPath string) bool {
-	name := strings.ToLower(filepath.Base(relPath))
-	for _, marker := range sampleMarkers {
-		if strings.Contains(name, marker) {
+// anyUndecidedVideo reports whether a video still waits for a decision, which
+// sends the whole item to review instead of processing it automatically.
+func anyUndecidedVideo(files []store.File) bool {
+	for _, f := range files {
+		if !f.Done && f.Action == store.FileActionKeep && isFootage(f.RelPath) {
 			return true
 		}
 	}

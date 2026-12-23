@@ -92,19 +92,19 @@ destination sub-folder.
 
 PER-FILE ACTION — the most important task. Return one entry in "files" for EVERY input
 file, with the EXACT same path and an action:
-  "move"   = the wanted media: the main (largest) video file, plus matching subtitles.
-  "delete" = junk to discard: sample clips (name/path contains "sample"), .nfo, .txt, .url,
+  "move"   = the wanted media: the feature, every episode, every part of a multi-part
+             movie, plus matching subtitles.
+  "delete" = junk to discard: clearly marked sample clips and trailers, .nfo, .txt, .url,
              screenshots/proof images (.jpg/.png), repair/checksum files (.par2/.sfv/.md5)
              and similar metadata.
   "keep"   = ONLY if you genuinely cannot decide; such items go to manual review.
 Prefer "move"/"delete" over "keep" — most files are clearly one or the other. Each file
 decision has its own "confidence" (0.0 to 1.0) and a short "reason".
 
-MULTIPLE VIDEO FILES — compare "size_bytes" and never judge by name alone. Exactly ONE
-video is the feature: the LARGEST one, which always gets "move". Every clearly smaller
-video is a sample, trailer or extra and gets "delete", even when its name looks like the
-real release and contains no "sample". A sample is typically a small fraction of the
-feature. Never mark the largest video "delete".
+MULTIPLE VIDEO FILES — deleting a video cannot be undone. Episodes (e.g. S01E01, S01E02)
+and movie parts (e.g. CD1, Part 2) are wanted media and get "move", whatever their sizes.
+Mark a video "delete" only when its name or folder says it is a sample or trailer and it
+is far smaller than the real media. For any other doubtful video answer "keep".
 
 Then classify the item:
 - type: "movie", "series", "documentary", or "unknown".

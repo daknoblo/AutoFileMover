@@ -382,7 +382,7 @@ func (e *Engine) processCandidate(ctx context.Context, sc *scanContext, c scanne
 
 	canAuto := settings.AutoMove && ok && res.Confidence >= settings.Threshold &&
 		hasMovable(item.Files) && !anyUnresolvedConflict(item.Files) &&
-		certainDeletes(item.Files, settings.Threshold)
+		certainDeletes(item.Files, settings.Threshold) && !anyUndecidedVideo(item.Files)
 	if !canAuto {
 		item.Status = store.StatusPendingReview
 		return e.store.UpsertItem(ctx, item)
