@@ -97,9 +97,7 @@ func TestLargestVideoIsNeverAutoDeleted(t *testing.T) {
 	}
 }
 
-func TestSmallerVideoIsStillDeletedAsASample(t *testing.T) {
-	// The common case: two videos, only the smaller one is junk. The guard must
-	// not turn this into manual review.
+func TestUnmarkedSmallerVideoGoesToReview(t *testing.T) {
 	files := []store.File{
 		{RelPath: "movie.mkv", Size: 5 * gb},
 		{RelPath: "second.mkv", Size: 45 << 20},
@@ -112,8 +110,8 @@ func TestSmallerVideoIsStillDeletedAsASample(t *testing.T) {
 	if got := actionOf(t, files, "movie.mkv"); got.Action != store.FileActionMove {
 		t.Fatalf("feature action = %q", got.Action)
 	}
-	if got := actionOf(t, files, "second.mkv"); got.Action != store.FileActionDelete {
-		t.Fatalf("sample action = %q, want delete", got.Action)
+	if got := actionOf(t, files, "second.mkv"); got.Action != store.FileActionKeep {
+		t.Fatalf("unmarked video action = %q, want keep", got.Action)
 	}
 }
 
@@ -143,13 +141,13 @@ func TestGuardIgnoresNonVideoAndCompletedFiles(t *testing.T) {
 		t.Fatalf("archive action = %q, want delete", got.Action)
 	}
 
-	// An already moved feature must not make a later junk video untouchable.
+	// An already moved feature must not make its sample untouchable.
 	done := []store.File{
 		{RelPath: "movie.mkv", Size: 5 * gb, Action: store.FileActionMove, Done: true},
-		{RelPath: "extra.mkv", Size: 50 << 20},
+		{RelPath: "movie-sample.mkv", Size: 50 << 20},
 	}
-	applyDecisions(done, []ai.FileDecision{decide("extra.mkv", ai.ActionDelete)}, "/dataroot/filme")
-	if got := actionOf(t, done, "extra.mkv"); got.Action != store.FileActionDelete {
+	applyDecisions(done, []ai.FileDecision{decide("movie-sample.mkv", ai.ActionDelete)}, "/dataroot/filme")
+	if got := actionOf(t, done, "movie-sample.mkv"); got.Action != store.FileActionDelete {
 		t.Fatalf("leftover action = %q, want delete", got.Action)
 	}
 	if got := actionOf(t, done, "movie.mkv"); got.Action != store.FileActionMove || !got.Done {

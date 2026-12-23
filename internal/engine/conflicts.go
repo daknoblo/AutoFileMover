@@ -23,6 +23,33 @@ var videoExts = map[string]bool{
 	".mov": true, ".ts": true, ".wmv": true, ".mpg": true, ".mpeg": true,
 }
 
+func isVideo(name string) bool { return videoExts[strings.ToLower(filepath.Ext(name))] }
+
+// sameEpisodeVideo reports whether both names are videos of one episode.
+func sameEpisodeVideo(a, b string) bool {
+	ep := mediainfo.Episode(a)
+	return ep != "" && isVideo(a) && isVideo(b) && mediainfo.Episode(b) == ep
+}
+
+// mayReplace reports whether moving a file to dest may delete existing: it has
+// to sit in the same folder and either carry the same name or be another release
+// of the same episode video.
+func mayReplace(dest, existing string) bool {
+	if filepath.Dir(dest) != filepath.Dir(existing) {
+		return false
+	}
+	in, old := filepath.Base(dest), filepath.Base(existing)
+	return strings.EqualFold(in, old) || sameEpisodeVideo(in, old)
+}
+
+// dropStaleOverwrite discards a replace decision that must not delete its
+// target, such as a subtitle pointed at a video by an older version.
+func dropStaleOverwrite(f *store.File) {
+	if f.Overwrite && f.OverwritePath != "" && !mayReplace(f.TargetPath, f.OverwritePath) {
+		f.Overwrite, f.OverwritePath = false, ""
+	}
+}
+
 // detectConflicts scans each move file's destination folder and records a
 // FileConflict when an existing file would collide: either the exact same name,
 // or the same episode (SxxExx) for a video file. Files the user already chose to
@@ -31,6 +58,7 @@ func (e *Engine) detectConflicts(files []store.File) {
 	dirCache := map[string][]destEntry{}
 	for i := range files {
 		f := &files[i]
+		dropStaleOverwrite(f)
 		if f.Done || f.Action != store.FileActionMove || f.TargetPath == "" || f.Overwrite {
 			f.Conflict = nil
 			continue
@@ -58,23 +86,16 @@ func (e *Engine) detectConflicts(files []store.File) {
 }
 
 // findConflict returns the existing entry that collides with incoming: an exact
-// (case-insensitive) name match wins; otherwise a video file with the same
-// episode marker is considered the same content in a different release.
+// (case-insensitive) name match wins; otherwise, for videos only, a video with
+// the same episode marker is considered the same content in a different release.
 func findConflict(incoming string, entries []destEntry) *destEntry {
 	for i := range entries {
 		if strings.EqualFold(entries[i].name, incoming) {
 			return &entries[i]
 		}
 	}
-	ep := mediainfo.Episode(incoming)
-	if ep == "" {
-		return nil
-	}
 	for i := range entries {
-		if !videoExts[strings.ToLower(filepath.Ext(entries[i].name))] {
-			continue
-		}
-		if mediainfo.Episode(entries[i].name) == ep {
+		if sameEpisodeVideo(incoming, entries[i].name) {
 			return &entries[i]
 		}
 	}
@@ -160,6 +181,7 @@ func (e *Engine) mergeConflicts(ctx context.Context, id int64, scanned []store.F
 	}
 	for i := range item.Files {
 		f := &item.Files[i]
+		dropStaleOverwrite(f)
 		s, ok := byPath[f.RelPath]
 		if !ok || s.Action != f.Action || s.TargetPath != f.TargetPath ||
 			s.Done != f.Done || s.Overwrite != f.Overwrite {
@@ -204,6 +226,13 @@ func (e *Engine) ResolveConflict(ctx context.Context, id int64, relPath, resolut
 	f := &item.Files[idx]
 	if f.Conflict == nil {
 		return ErrNoConflict
+	}
+	// A collision stored by an older version between unrelated kinds of files
+	// (subtitle against video) is no reason to delete either of them.
+	if !mayReplace(f.TargetPath, f.Conflict.ExistingPath) &&
+		(resolution == "replace" || resolution == "keep") {
+		f.Conflict = nil
+		return e.store.UpsertItem(ctx, item)
 	}
 	switch resolution {
 	case "replace":

@@ -43,8 +43,10 @@ show the current interface — see [docs/demo.md](docs/demo.md) for every sectio
    series the existing series folders), to an **OpenAI-compatible AI endpoint**
    (e.g. **Azure AI Foundry / Azure OpenAI**). The AI returns the type, the target
    library, optionally a series folder, and a **confidence** (0–1).
-5. If the confidence is **above the configured threshold** (default 90 %) and a
-   target resolves unambiguously, the item is **moved automatically**.
+5. If the confidence is **above the configured threshold** (default 90 %), a
+   target resolves unambiguously, every file to be deleted reaches the threshold
+   **on its own** and no video is left undecided, the item is **moved
+   automatically**.
 6. Otherwise (too uncertain, no matching series folder, AI unreachable) the item
    ends up in the **review queue**, where it can be confirmed or rejected
    manually in the UI.
@@ -120,7 +122,8 @@ series and documentaries):
 A source folder often contains several files (movie, sample, NFO …). The AI
 evaluates **each file individually** and proposes an action with a confidence:
 
-- `move` – the actual media file (largest video plus subtitles) → to the target.
+- `move` – the wanted media (feature, every episode or movie part, subtitles)
+  → to the target.
 - `delete` – sample clips, `.nfo`, screenshots, checksums → deleted permanently.
 - `keep` – uncertain → stays for manual review.
 
@@ -128,14 +131,19 @@ Each file shows what happens to it: a destination folder for a move, an explicit
 **deleted** marker for a delete, and a review note otherwise — so a completed
 delete can never be mistaken for a file that was left behind.
 
-When a folder holds **several videos**, the byte sizes decide: the largest one is
-the feature, every clearly smaller video is a sample or extra, regardless of how
-its name looks. As a safety net the largest video is **never deleted
-automatically** — if the model proposes it anyway, that file is downgraded to
-manual review instead, because a wrongly discarded feature cannot be recovered.
-A video whose own name marks it as a sample or trailer stays deletable, so a
-sample-only folder can still be cleaned up. An explicit per-file choice you make
-yourself is never overridden.
+A wrongly deleted **video** cannot be recovered, so the service only plans a
+video for deletion when it is unambiguously a sample or trailer. All of these
+must hold, otherwise the file goes to manual review, whatever the model says:
+
+- it sits in a `Sample`/`Trailer` folder, its name ends in `sample`, `trailer` or
+  `teaser`, or starts with `sample-`;
+- it is smaller than 1 GiB;
+- next to other videos it is at most a quarter of the largest one (a sample that
+  names an episode: of that same episode); on its own it carries no episode or
+  part number.
+
+An item with a video awaiting that decision is never processed automatically. An
+explicit per-file choice you make yourself is never overridden.
 
 The review queue shows the folder with all files, action labels and percentages.
 On a confident auto-move the movie is moved, leftovers are deleted and the empty
@@ -180,17 +188,20 @@ mid-transfer resumes the plan where it stopped rather than redoing it.
 ### Collisions with existing files
 
 Before a file is moved, the service checks the target directory for an
-**existing** file — either with an identical name or with the same episode
-(`SxxExx`) under a different release name. If one is found, the item goes to the
-review queue automatically (no auto-move, no overwriting).
+**existing** file — either with an identical name or, for videos only, a video of
+the same episode (`SxxExx`) under a different release name. Subtitles and other
+files only collide on an identical name and can never replace a video. If a
+collision is found, the item goes to the review queue automatically (no
+auto-move, no overwriting).
 
 There, a **side-by-side comparison** shows both candidates: file name, size and
 the quality attributes derived from the release name (resolution, codec, HDR/DV,
 source — entirely without `ffprobe`, so the image stays small). You decide per
 conflict:
 
-- **Take the new one (replace)** – the existing file is deleted and the new one
-  is moved.
+- **Take the new one (replace)** – the new file is first brought completely into
+  the target folder; only then is the existing file replaced or deleted. A failed
+  or interrupted transfer keeps the existing file.
 - **Keep the existing one** – the existing file stays and the new (duplicate) one
   is removed from the source folder.
 
