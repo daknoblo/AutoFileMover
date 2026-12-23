@@ -174,6 +174,19 @@ func TestRetryOfAFinishedReplaceKeepsTheNewFile(t *testing.T) {
 	}
 }
 
+// A folder named like its only file must not be treated as that file.
+func TestDeleteInWrapperFolderKeepsLateFiles(t *testing.T) {
+	eng, st, dir := testEngine(t)
+	src := filepath.Join(dir, "src", "Clip.mkv")
+	writeTestFile(t, filepath.Join(src, "Clip.mkv"), "clip")
+	writeTestFile(t, filepath.Join(src, "late.mkv"), "late")
+	item := saveItem(t, st, src, store.File{RelPath: "Clip.mkv", Action: store.FileActionDelete})
+	if err := eng.ApplyPlan(t.Context(), item.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantContent(t, filepath.Join(src, "late.mkv"), "late")
+}
+
 // aiServer answers every chat completion with the given classification.
 func aiServer(t *testing.T, res ai.Result) string {
 	t.Helper()

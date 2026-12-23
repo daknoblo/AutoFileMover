@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -186,11 +187,26 @@ func countPending(files []store.File) int {
 	return n
 }
 
+// placedByPlan reports whether path holds a file this plan has moved there.
+func placedByPlan(item *store.Item, current *store.File, path string) bool {
+	for i := range item.Files {
+		f := &item.Files[i]
+		if f != current && f.Done && f.Action == store.FileActionMove && strings.EqualFold(f.TargetPath, path) {
+			return true
+		}
+	}
+	return false
+}
+
 // execFile moves or deletes a single file and marks it done.
 func (e *Engine) execFile(ctx context.Context, item *store.Item, f *store.File, action string) error {
 	src := filepath.Join(item.SourcePath, f.RelPath)
 	if item.IsSingleFile() {
-		src = item.SourcePath
+		// A folder holding one file of its own name is not a loose file: acting on
+		// the folder would take along whatever arrived in it since.
+		if info, err := os.Lstat(item.SourcePath); err != nil || !info.IsDir() {
+			src = item.SourcePath
+		}
 	}
 	switch action {
 	case store.FileActionMove:
@@ -202,21 +218,33 @@ func (e *Engine) execFile(ctx context.Context, item *store.Item, f *store.File, 
 			return fmt.Errorf("%w: %s", ErrNoTarget, f.RelPath)
 		}
 		dropStaleOverwrite(f)
+		// old is the existing file the user chose to replace. It may differ from
+		// dest for a same-episode collision.
+		old := ""
 		if f.Overwrite {
-			// The user chose to replace a colliding target file: remove it first
-			// so the move can proceed (Move otherwise refuses to overwrite). The
-			// file to delete may differ from dest for a same-episode collision.
-			rm := f.OverwritePath
-			if rm == "" {
-				rm = dest
+			old = f.OverwritePath
+			if old == "" {
+				old = dest
 			}
-			if err := mover.Delete(ctx, rm); err != nil {
+		}
+		if old != "" && placedByPlan(item, f, old) {
+			if old == dest {
+				return fmt.Errorf("%s was just filled by this plan: %w", dest, fs.ErrExist)
+			}
+			old = ""
+		}
+		switch {
+		case old != "":
+			if err := mover.Replace(ctx, src, dest, old, f.Size); err != nil {
 				return fmt.Errorf("vorhandene Datei ersetzen: %w", err)
 			}
-			e.log.Info("replacing existing target", "removed", rm, "dest", dest)
-		}
-		if _, err := mover.Move(ctx, src, filepath.Dir(dest)); err != nil {
-			return err
+			e.log.Info("replaced existing target", "replaced", old, "dest", dest)
+		case mover.Arrived(src, dest, f.Size):
+			e.log.Info("file already moved by an earlier run", "file", f.RelPath, "dest", dest)
+		default:
+			if _, err := mover.Move(ctx, src, filepath.Dir(dest)); err != nil {
+				return err
+			}
 		}
 		f.TargetPath = dest
 		f.Overwrite = false
