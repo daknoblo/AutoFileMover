@@ -94,6 +94,26 @@ func TestStoredSubtitleReplaceNeverDeletesAVideo(t *testing.T) {
 	}
 }
 
+// An unresolved collision saved by an older version must not offer a deletion.
+func TestStoredSubtitleVideoConflictDeletesNothing(t *testing.T) {
+	for _, resolution := range []string{"replace", "keep"} {
+		eng, st, dir := testEngine(t)
+		sub := moveFile("Show.S01E01.srt", filepath.Join(dir, "lib", "Show.S01E01.srt"), "sub")
+		sub.Conflict = &store.FileConflict{ExistingPath: filepath.Join(dir, "lib", "Show.S01E01.mkv")}
+		item := saveItem(t, st, filepath.Join(dir, "src", "Show"), sub)
+		if err := eng.ResolveConflict(t.Context(), item.ID, sub.RelPath, resolution); err != nil {
+			t.Fatal(err)
+		}
+		got, err := st.GetItem(t.Context(), item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f := got.Files[0]; f.Action != store.FileActionMove || f.Overwrite || f.Conflict != nil {
+			t.Errorf("%s: %+v", resolution, f)
+		}
+	}
+}
+
 func TestFailedReplaceKeepsTheOldFile(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

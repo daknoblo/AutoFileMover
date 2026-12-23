@@ -201,6 +201,7 @@ func (e *Engine) execFile(ctx context.Context, item *store.Item, f *store.File, 
 		if dest == "" {
 			return fmt.Errorf("%w: %s", ErrNoTarget, f.RelPath)
 		}
+		dropStaleOverwrite(f)
 		if f.Overwrite {
 			// The user chose to replace a colliding target file: remove it first
 			// so the move can proceed (Move otherwise refuses to overwrite). The
