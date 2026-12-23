@@ -381,7 +381,8 @@ func (e *Engine) processCandidate(ctx context.Context, sc *scanContext, c scanne
 	e.applyAndDetect(item.Files, res.Files, destDir)
 
 	canAuto := settings.AutoMove && ok && res.Confidence >= settings.Threshold &&
-		hasMovable(item.Files) && !anyUnresolvedConflict(item.Files)
+		hasMovable(item.Files) && !anyUnresolvedConflict(item.Files) &&
+		certainDeletes(item.Files, settings.Threshold)
 	if !canAuto {
 		item.Status = store.StatusPendingReview
 		return e.store.UpsertItem(ctx, item)
@@ -409,6 +410,17 @@ func (e *Engine) processCandidate(ctx context.Context, sc *scanContext, c scanne
 	item.ErrorMessage = ""
 	e.log.Info("auto-processed item", "name", c.Name, "dest", destDir, "confidence", res.Confidence)
 	return e.store.UpsertItem(ctx, item)
+}
+
+// certainDeletes reports whether every planned deletion reaches threshold on its
+// own. The confidence in the title says nothing about the individual file.
+func certainDeletes(files []store.File, threshold float64) bool {
+	for i := range files {
+		if !files[i].Done && files[i].Action == store.FileActionDelete && files[i].Probability < threshold {
+			return false
+		}
+	}
+	return true
 }
 
 // ApplyPlan carries out every planned move/delete for an item, then removes the

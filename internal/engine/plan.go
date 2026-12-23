@@ -305,6 +305,10 @@ func applyDecisions(files []store.File, decisions []ai.FileDecision, destDir str
 			byBase[base] = d
 		}
 	}
+	sharedBase := make(map[string]int, len(files))
+	for i := range files {
+		sharedBase[filepath.Base(files[i].RelPath)]++
+	}
 	for i := range files {
 		if files[i].Done {
 			continue
@@ -315,7 +319,12 @@ func applyDecisions(files []store.File, decisions []ai.FileDecision, destDir str
 		files[i].Conflict = nil
 		d, ok := byPath[files[i].RelPath]
 		if !ok {
-			d, ok = byBase[filepath.Base(files[i].RelPath)]
+			base := filepath.Base(files[i].RelPath)
+			d, ok = byBase[base]
+			// A decision matched by name alone may belong to a namesake.
+			if d.Action == ai.ActionDelete && sharedBase[base] > 1 {
+				ok = false
+			}
 		}
 		if !ok {
 			files[i].Action = store.FileActionKeep
