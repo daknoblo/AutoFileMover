@@ -39,12 +39,19 @@ moves wanted files, deletes junk and removes the emptied source folder. In the
 review queue every file can be confirmed individually, and each file shows what
 happens to it: a destination, an explicit *deleted* marker, or a review note.
 
-The byte sizes decide which of several videos is the feature. As a safety net
-the largest video is never deleted automatically: a model that proposes it — for
-example by mixing up the feature and a sample — has that file downgraded to
-manual review, because discarded junk is cheap to redo while a deleted feature
-is not. A video whose own name marks it as a sample or trailer stays deletable,
-and an explicit choice by the user is never overridden.
+Deletions are permanent, so the engine does not rely on the prompt. An AI delete
+of a video only survives when the file is unambiguously a sample or trailer
+(marked by folder or name, under 1 GiB and either far smaller than the largest
+video or, on its own, without an episode or part number); anything else is
+downgraded to manual review. Automatic execution additionally requires every
+deletion to reach the threshold with its own confidence and no video to be
+undecided. An explicit choice by the user is never overridden.
+
+Replacing a colliding file never deletes first: the new file is renamed into
+place, or copied to a staging name and then renamed, and only afterwards is the
+old release removed. A repeated step recognises what an interrupted run already
+did. The "empty folder" plan re-reads the folder and only removes empty
+directories.
 
 ## Keeping the lists current
 

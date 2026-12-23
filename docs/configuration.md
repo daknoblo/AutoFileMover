@@ -83,10 +83,12 @@ error is shortened and stripped of control characters before it is displayed.
 
 ## Behaviour
 
-- **Threshold** — minimum confidence for fully automatic processing.
-- **Auto move** — when enabled and confidence ≥ threshold, the AI plan runs:
-  the main media is moved, junk (sample/nfo/screenshots) is deleted, the empty
-  source folder is removed.
+- **Threshold** — minimum confidence for fully automatic processing. It applies
+  to the classification and, separately, to every file that would be deleted.
+- **Auto move** — when enabled, confidence ≥ threshold, every planned deletion
+  is certain enough and no video is undecided, the AI plan runs: the wanted media
+  is moved, junk (sample/nfo/screenshots) is deleted, the empty source folder is
+  removed.
 - **What-if** — preview only; per-file buttons still let you move/delete
   manually.
 - **Ignore patterns** — substring or glob, one per line. They skip top-level
@@ -94,9 +96,9 @@ error is shortened and stripped of control characters before it is displayed.
   the AI can decide.
 
 Every file shows what happens to it: a destination folder, an explicit
-**deleted** marker, or a review note. When several videos are present the byte
-sizes decide which one is the feature; the largest video is never deleted
-automatically, so a mixed-up sample cannot destroy the download.
+**deleted** marker, or a review note. The AI can only plan a video for deletion
+when it is unambiguously a small sample or trailer; every other video, including
+episodes and movie parts, goes to manual review instead.
 
 ## Maintenance
 
